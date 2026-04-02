@@ -53,6 +53,7 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
     private val boardPanel = ChessBoardPanel()
     private val sizeSpinner = JSpinner(SpinnerNumberModel(8, MIN_N, MAX_N, 1))
     private val calculateButton = JButton("Рассчитать")
+    private val calculateBasicButton = JButton("Рассчитать без настроек")
     private val calculateWeightButton = JButton("Рассчитать вес")
     private val previousButton = JButton("◀")
     private val nextButton = JButton("▶")
@@ -84,6 +85,7 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
         add(createBottomPanel(), BorderLayout.SOUTH)
 
         calculateButton.addActionListener { recalculate() }
+        calculateBasicButton.addActionListener { recalculateBasic() }
         calculateWeightButton.addActionListener { boardPanel.randomizeWeights() }
         previousButton.addActionListener { showSolutionAt(currentIndex - 1) }
         nextButton.addActionListener { showSolutionAt(currentIndex + 1) }
@@ -140,24 +142,27 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
         panel.add(calculateButton, gbc)
 
         gbc.gridy = 3
-        panel.add(calculateWeightButton, gbc)
+        panel.add(calculateBasicButton, gbc)
 
         gbc.gridy = 4
-        panel.add(setColorButton, gbc)
+        panel.add(calculateWeightButton, gbc)
 
         gbc.gridy = 5
-        panel.add(JLabel("Цвет для размещения ферзей:"), gbc)
+        panel.add(setColorButton, gbc)
 
         gbc.gridy = 6
-        panel.add(chooseColorComboBox, gbc)
+        panel.add(JLabel("Цвет для размещения ферзей:"), gbc)
 
         gbc.gridy = 7
-        panel.add(chooseColorButton, gbc)
+        panel.add(chooseColorComboBox, gbc)
 
         gbc.gridy = 8
-        panel.add(JLabel("Выбор варианта:"), gbc)
+        panel.add(chooseColorButton, gbc)
 
         gbc.gridy = 9
+        panel.add(JLabel("Выбор варианта:"), gbc)
+
+        gbc.gridy = 10
         variantsComboBox.preferredSize = Dimension(180, 28)
         panel.add(variantsComboBox, gbc)
 
@@ -167,17 +172,17 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
         variantNavPanel.add(previousButton)
         variantNavPanel.add(nextButton)
 
-        gbc.gridy = 10
+        gbc.gridy = 11
         panel.add(variantNavPanel, gbc)
 
-        gbc.gridy = 11
+        gbc.gridy = 12
         panel.add(autoPlayButton, gbc)
 
-        gbc.gridy = 12
+        gbc.gridy = 13
         gbc.weighty = 1.0
         panel.add(JPanel(), gbc)
 
-        gbc.gridy = 13
+        gbc.gridy = 14
         gbc.weighty = 0.0
         statusLabel.preferredSize = Dimension(180, 52)
         panel.add(statusLabel, gbc)
@@ -216,6 +221,35 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
             boardPanel.showEmptyBoardMessage("Для выбранного цвета расстановок нет")
             statusLabel.text = "Решений нет"
             bottomMessageLabel.text = "Для выбранного цвета решений не существует."
+            updateControlsState()
+            return
+        }
+
+        currentSolutions.indices.forEach { idx ->
+            variantsComboBox.addItem("Вариант ${idx + 1}")
+        }
+
+        statusLabel.text = "Найдено решений: ${currentSolutions.size}"
+        showSolutionAt(0)
+    }
+
+    private fun recalculateBasic() {
+        stopAutoPlay()
+        bottomMessageLabel.text = ""
+        val n = (sizeSpinner.value as? Int)
+        if (n == null || n !in MIN_N..MAX_N) {
+            JOptionPane.showMessageDialog(this, "Размер N должен быть в диапазоне $MIN_N..$MAX_N.")
+            return
+        }
+
+        boardPanel.updateBoardSize(n)
+        currentSolutions = solver.solveNQueensAsRows(n)
+        variantsComboBox.removeAllItems()
+
+        if (currentSolutions.isEmpty()) {
+            currentIndex = -1
+            boardPanel.showEmptyBoardMessage("Для N=$n классических расстановок нет")
+            statusLabel.text = "Решений нет"
             updateControlsState()
             return
         }
