@@ -3,12 +3,15 @@ package ru.mirea.dvinokurov
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Dimension
+import java.awt.FlowLayout
 import java.awt.Font
 import java.awt.Graphics
 import java.awt.Graphics2D
 import java.awt.GridBagConstraints
 import java.awt.GridBagLayout
 import java.awt.Insets
+import java.awt.event.MouseAdapter
+import java.awt.event.MouseEvent
 import javax.swing.BorderFactory
 import javax.swing.JButton
 import javax.swing.JComboBox
@@ -27,6 +30,17 @@ private const val MIN_N = 1
 private const val MAX_N = 16
 private const val AUTO_PLAY_DELAY_MS = 900
 
+private enum class CellColor {
+    BLUE,
+    RED
+}
+
+private enum class EditMode {
+    NONE,
+    WEIGHT,
+    COLOR
+}
+
 fun main() {
     SwingUtilities.invokeLater {
         UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
@@ -39,12 +53,18 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
     private val boardPanel = ChessBoardPanel()
     private val sizeSpinner = JSpinner(SpinnerNumberModel(8, MIN_N, MAX_N, 1))
     private val calculateButton = JButton("Рассчитать")
+    private val calculateWeightButton = JButton("Рассчитать вес")
     private val previousButton = JButton("◀")
     private val nextButton = JButton("▶")
     private val autoPlayButton = JButton("Показать все по очереди")
+    private val setColorButton = JButton("Установить цвет")
+    private val chooseColorComboBox = JComboBox<String>(arrayOf("Красный", "Синий"))
+    private val chooseColorButton = JButton("Выбери цвет")
+    private var selectedQueenCellColor: CellColor = CellColor.RED
     private val variantsComboBox = JComboBox<String>()
     private val statusLabel = JLabel("Введите размер N и нажмите \"Рассчитать\"")
     private val rangeHintLabel = JLabel("Допустимый диапазон: $MIN_N..$MAX_N")
+    private val bottomMessageLabel = JLabel("")
 
     private var currentSolutions: List<IntArray> = emptyList()
     private var currentIndex = -1
@@ -62,12 +82,22 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
         layout = BorderLayout(12, 12)
         add(boardPanel, BorderLayout.CENTER)
         add(createControlsPanel(), BorderLayout.EAST)
+        add(createBottomPanel(), BorderLayout.SOUTH)
 
         calculateButton.addActionListener { recalculate() }
+        calculateWeightButton.addActionListener { boardPanel.randomizeWeights() }
         previousButton.addActionListener { showSolutionAt(currentIndex - 1) }
         nextButton.addActionListener { showSolutionAt(currentIndex + 1) }
         autoPlayButton.addActionListener {
             if (autoPlayTimer.isRunning) stopAutoPlay() else startAutoPlay()
+        }
+        setColorButton.addActionListener { boardPanel.randomizeColors() }
+        chooseColorButton.addActionListener {
+            selectedQueenCellColor = when (chooseColorComboBox.selectedItem) {
+                "Синий" -> CellColor.BLUE
+                else -> CellColor.RED
+            }
+            bottomMessageLabel.text = ""
         }
         variantsComboBox.addActionListener {
             val selected = variantsComboBox.selectedIndex
@@ -81,6 +111,14 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
 
         pack()
         setLocationRelativeTo(null)
+    }
+
+    private fun createBottomPanel(): JPanel {
+        val panel = JPanel(FlowLayout(FlowLayout.RIGHT))
+        panel.border = BorderFactory.createEmptyBorder(0, 0, 8, 16)
+        bottomMessageLabel.preferredSize = Dimension(420, 20)
+        panel.add(bottomMessageLabel)
+        return panel
     }
 
     private fun createControlsPanel(): JPanel {
@@ -103,29 +141,44 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
         panel.add(calculateButton, gbc)
 
         gbc.gridy = 3
-        panel.add(rangeHintLabel, gbc)
+        panel.add(calculateWeightButton, gbc)
 
         gbc.gridy = 4
-        panel.add(JLabel("Выбор варианта:"), gbc)
+        panel.add(setColorButton, gbc)
 
         gbc.gridy = 5
+        panel.add(JLabel("Цвет для размещения ферзей:"), gbc)
+
+        gbc.gridy = 6
+        panel.add(chooseColorComboBox, gbc)
+
+        gbc.gridy = 7
+        panel.add(chooseColorButton, gbc)
+
+        gbc.gridy = 8
+        panel.add(rangeHintLabel, gbc)
+
+        gbc.gridy = 9
+        panel.add(JLabel("Выбор варианта:"), gbc)
+
+        gbc.gridy = 10
         variantsComboBox.preferredSize = Dimension(180, 28)
         panel.add(variantsComboBox, gbc)
 
-        gbc.gridy = 6
+        gbc.gridy = 11
         panel.add(previousButton, gbc)
 
-        gbc.gridy = 7
+        gbc.gridy = 12
         panel.add(nextButton, gbc)
 
-        gbc.gridy = 8
+        gbc.gridy = 13
         panel.add(autoPlayButton, gbc)
 
-        gbc.gridy = 9
+        gbc.gridy = 14
         gbc.weighty = 1.0
         panel.add(JPanel(), gbc)
 
-        gbc.gridy = 10
+        gbc.gridy = 15
         gbc.weighty = 0.0
         statusLabel.preferredSize = Dimension(180, 52)
         panel.add(statusLabel, gbc)
@@ -135,20 +188,35 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
 
     private fun recalculate() {
         stopAutoPlay()
+        bottomMessageLabel.text = ""
         val n = (sizeSpinner.value as? Int)
         if (n == null || n !in MIN_N..MAX_N) {
             JOptionPane.showMessageDialog(this, "Размер N должен быть в диапазоне $MIN_N..$MAX_N.")
             return
         }
 
-        currentSolutions = solver.solveNQueensAsRows(n)
         boardPanel.updateBoardSize(n)
+
+        if (!boardPanel.areCellColorsInitialized()) {
+            bottomMessageLabel.text = "Сначала нажмите \"Установить цвет\"."
+            currentSolutions = emptyList()
+            currentIndex = -1
+            boardPanel.showEmptyBoardMessage("Нет данных о цвете клеток")
+            variantsComboBox.removeAllItems()
+            updateControlsState()
+            return
+        }
+
+        currentSolutions = solver.solveNQueensAsRows(n) { row, col ->
+            boardPanel.isCellOfColor(row, col, selectedQueenCellColor)
+        }
         variantsComboBox.removeAllItems()
 
         if (currentSolutions.isEmpty()) {
             currentIndex = -1
-            boardPanel.showEmptyBoardMessage("Для N=$n допустимых расстановок нет")
+            boardPanel.showEmptyBoardMessage("Для выбранного цвета расстановок нет")
             statusLabel.text = "Решений нет"
+            bottomMessageLabel.text = "Для выбранного цвета решений не существует."
             updateControlsState()
             return
         }
@@ -181,6 +249,7 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
         currentIndex = index
         boardPanel.showSolution(currentSolutions[index], index + 1)
         variantsComboBox.selectedIndex = index
+        bottomMessageLabel.text = ""
         updateControlsState()
     }
 
@@ -200,15 +269,54 @@ private class ChessBoardPanel : JPanel() {
     private var title: String = "Доска"
     private var overlayMessage: String? = null
 
+    private var cellWeights: IntArray? = null
+    private var cellColors: Array<CellColor?>? = null
+    private var editMode: EditMode = EditMode.NONE
+
+    private val boardOffsetX = 30
+    private val boardOffsetY = 46
+
     init {
         border = BorderFactory.createEmptyBorder(12, 12, 12, 12)
+
+        addMouseListener(object : MouseAdapter() {
+            override fun mouseClicked(e: MouseEvent) {
+                val clickX = e.x
+                val clickY = e.y
+
+                val withinBoard = clickX >= boardOffsetX &&
+                    clickX < boardOffsetX + CELL_SIZE * n &&
+                    clickY >= boardOffsetY &&
+                    clickY < boardOffsetY + CELL_SIZE * n
+                if (!withinBoard) return
+
+                val col = (clickX - boardOffsetX) / CELL_SIZE
+                val row = (clickY - boardOffsetY) / CELL_SIZE
+                if (row !in 0 until n || col !in 0 until n) return
+
+                when (editMode) {
+                    EditMode.WEIGHT -> editCellWeight(row, col)
+                    EditMode.COLOR -> editCellColor(row, col)
+                    else -> Unit
+                }
+            }
+        })
     }
 
     fun updateBoardSize(newSize: Int) {
+        val sizeChanged = newSize != n
         n = newSize
+
         solutionRowsByColumn = null
         title = "Доска ${n}x$n"
         overlayMessage = null
+
+        if (sizeChanged) {
+            cellWeights = null
+            cellColors = null
+            editMode = EditMode.NONE
+        }
+
         revalidate()
         repaint()
     }
@@ -227,6 +335,73 @@ private class ChessBoardPanel : JPanel() {
         repaint()
     }
 
+    fun areCellColorsInitialized(): Boolean = cellColors != null
+
+    fun isCellOfColor(row: Int, col: Int, desiredColor: CellColor): Boolean {
+        val colors = cellColors ?: return false
+        val idx = row * n + col
+        return colors[idx] == desiredColor
+    }
+
+    fun randomizeWeights() {
+        cellWeights = IntArray(n * n) { kotlin.random.Random.nextInt(1, 11) }
+        editMode = EditMode.WEIGHT
+        overlayMessage = null
+        repaint()
+    }
+
+    fun randomizeColors() {
+        cellColors = Array<CellColor?>(n * n) {
+            if (kotlin.random.Random.nextBoolean()) CellColor.BLUE else CellColor.RED
+        }
+        editMode = EditMode.COLOR
+        overlayMessage = null
+        repaint()
+    }
+
+    private fun editCellWeight(row: Int, col: Int) {
+        val weights = cellWeights ?: run {
+            JOptionPane.showMessageDialog(this, "Сначала нажмите \"Рассчитать вес\".")
+            return
+        }
+        val idx = row * n + col
+
+        val current = weights[idx]
+        val input = JOptionPane.showInputDialog(this, "Введите вес (1..10):", current.toString()) ?: return
+        val newVal = input.trim().toIntOrNull() ?: return
+        if (newVal !in 1..10) return
+
+        weights[idx] = newVal
+        repaint()
+    }
+
+    private fun editCellColor(row: Int, col: Int) {
+        val colors = cellColors ?: run {
+            JOptionPane.showMessageDialog(this, "Сначала нажмите \"Установить цвет\".")
+            return
+        }
+        val idx = row * n + col
+
+        val current = colors[idx]
+        val option = JOptionPane.showOptionDialog(
+            this,
+            "Выберите цвет клетки:",
+            "Цвет клетки",
+            JOptionPane.DEFAULT_OPTION,
+            JOptionPane.QUESTION_MESSAGE,
+            null,
+            arrayOf("Синий", "Красный"),
+            when (current) {
+                CellColor.BLUE -> 0
+                else -> 1
+            }
+        )
+        if (option !in 0..1) return
+
+        colors[idx] = if (option == 0) CellColor.BLUE else CellColor.RED
+        repaint()
+    }
+
     override fun getPreferredSize(): Dimension {
         return Dimension(CELL_SIZE * n + 54, CELL_SIZE * n + 86)
     }
@@ -238,29 +413,70 @@ private class ChessBoardPanel : JPanel() {
         g2.color = Color(35, 35, 35)
         g2.drawString(title, 12, 24)
 
-        val offsetX = 30
-        val offsetY = 46
+        val offsetX = boardOffsetX
+        val offsetY = boardOffsetY
 
+        // Рисуем основу доски
         for (row in 0 until n) {
             for (col in 0 until n) {
-                g2.color = if ((row + col) % 2 == 0) Color(240, 217, 181) else Color(181, 136, 99)
+                val base = if ((row + col) % 2 == 0) Color(240, 217, 181) else Color(181, 136, 99)
+                g2.color = base
                 g2.fillRect(offsetX + col * CELL_SIZE, offsetY + row * CELL_SIZE, CELL_SIZE, CELL_SIZE)
             }
         }
 
+        // Накладываем цвета клеток (синий/красный)
+        val colors = cellColors
+        if (colors != null) {
+            for (row in 0 until n) {
+                for (col in 0 until n) {
+                    val idx = row * n + col
+                    when (colors[idx]) {
+                        CellColor.BLUE -> {
+                            g2.color = Color(0, 102, 204, 110)
+                            g2.fillRect(offsetX + col * CELL_SIZE, offsetY + row * CELL_SIZE, CELL_SIZE, CELL_SIZE)
+                        }
+                        CellColor.RED -> {
+                            g2.color = Color(220, 50, 50, 110)
+                            g2.fillRect(offsetX + col * CELL_SIZE, offsetY + row * CELL_SIZE, CELL_SIZE, CELL_SIZE)
+                        }
+                        null -> Unit
+                    }
+                }
+            }
+        }
+
+        // Обводка доски
         g2.color = Color(20, 20, 20)
         g2.drawRect(offsetX, offsetY, CELL_SIZE * n, CELL_SIZE * n)
 
         drawBoardCoordinates(g2, offsetX, offsetY)
 
+        // Отображаем веса клеток поверх фона
+        val weights = cellWeights
+        if (weights != null) {
+            g2.font = g2.font.deriveFont(Font.PLAIN, 12f)
+            for (row in 0 until n) {
+                for (col in 0 until n) {
+                    val idx = row * n + col
+                    val w = weights[idx]
+                    val textColor = if (colors != null) Color.WHITE else Color(30, 30, 30)
+                    g2.color = textColor
+                    g2.drawString(w.toString(), offsetX + col * CELL_SIZE + 6, offsetY + row * CELL_SIZE + 16)
+                }
+            }
+            g2.font = g2.font.deriveFont(Font.BOLD, 18f)
+        }
+
+        // Рисуем ферзей (чёрные, как и раньше)
         val queens = solutionRowsByColumn
         if (queens != null) {
             g2.font = g2.font.deriveFont(Font.PLAIN, 42f)
+            g2.color = Color.BLACK
             for (col in queens.indices) {
                 val row = queens[col]
                 val x = offsetX + col * CELL_SIZE + CELL_SIZE / 4
                 val y = offsetY + row * CELL_SIZE + (CELL_SIZE * 0.75).toInt()
-                g2.color = if ((row + col) % 2 == 0) Color(33, 33, 33) else Color(245, 245, 245)
                 g2.drawString("\u265B", x, y)
             }
         }

@@ -36,4 +36,31 @@ class QueensPuzzleSolver {
             }
         }
     }
+
+    fun solveNQueensAsRows(n: Int, cellAllowed: (row: Int, col: Int) -> Boolean): List<IntArray> {
+        if (n <= 0) return emptyList()
+
+        val result = ArrayList<IntArray>()
+        val rowsByColumn = IntArray(n)
+
+        fun backtracking(prevQueen: Queen?, currentCol: Int) {
+            if (currentCol == n) {
+                // rowsByColumn already filled by recursion
+                result.add(rowsByColumn.clone())
+                return
+            }
+            for (row in 0 until n) {
+                if (!cellAllowed(row, currentCol)) continue
+
+                val queen = Queen(row, currentCol, prevQueen)
+                if (!queen.hasPlace()) continue
+
+                rowsByColumn[currentCol] = row
+                backtracking(queen, currentCol + 1)
+            }
+        }
+
+        backtracking(null, 0)
+        return result
+    }
 }
