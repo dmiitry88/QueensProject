@@ -62,8 +62,7 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
     private val chooseColorButton = JButton("Выбери цвет")
     private var selectedQueenCellColor: CellColor = CellColor.RED
     private val variantsComboBox = JComboBox<String>()
-    private val statusLabel = JLabel("Введите размер N и нажмите \"Рассчитать\"")
-    private val rangeHintLabel = JLabel("Допустимый диапазон: $MIN_N..$MAX_N")
+    private val statusLabel = JLabel("")
     private val bottomMessageLabel = JLabel("")
 
     private var currentSolutions: List<IntArray> = emptyList()
@@ -156,29 +155,29 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
         panel.add(chooseColorButton, gbc)
 
         gbc.gridy = 8
-        panel.add(rangeHintLabel, gbc)
-
-        gbc.gridy = 9
         panel.add(JLabel("Выбор варианта:"), gbc)
 
-        gbc.gridy = 10
+        gbc.gridy = 9
         variantsComboBox.preferredSize = Dimension(180, 28)
         panel.add(variantsComboBox, gbc)
 
+        val variantNavPanel = JPanel(FlowLayout(FlowLayout.CENTER, 8, 0))
+        previousButton.preferredSize = Dimension(72, 32)
+        nextButton.preferredSize = Dimension(72, 32)
+        variantNavPanel.add(previousButton)
+        variantNavPanel.add(nextButton)
+
+        gbc.gridy = 10
+        panel.add(variantNavPanel, gbc)
+
         gbc.gridy = 11
-        panel.add(previousButton, gbc)
-
-        gbc.gridy = 12
-        panel.add(nextButton, gbc)
-
-        gbc.gridy = 13
         panel.add(autoPlayButton, gbc)
 
-        gbc.gridy = 14
+        gbc.gridy = 12
         gbc.weighty = 1.0
         panel.add(JPanel(), gbc)
 
-        gbc.gridy = 15
+        gbc.gridy = 13
         gbc.weighty = 0.0
         statusLabel.preferredSize = Dimension(180, 52)
         panel.add(statusLabel, gbc)
