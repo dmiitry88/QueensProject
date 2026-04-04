@@ -56,7 +56,6 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
     private val setColorButton = JButton("Установить цвет")
     private val chooseColorComboBox = JComboBox<String>(arrayOf("Красный", "Синий"))
     private val variantsComboBox = JComboBox<String>()
-    private val statusLabel = JLabel("")
     private val bottomMessageLabel = JLabel("")
 
     private var currentSolutions: List<IntArray> = emptyList()
@@ -169,11 +168,6 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
         gbc.weighty = 1.0
         panel.add(JPanel(), gbc)
 
-        gbc.gridy = 14
-        gbc.weighty = 0.0
-        statusLabel.preferredSize = Dimension(180, 52)
-        panel.add(statusLabel, gbc)
-
         return panel
     }
 
@@ -212,7 +206,6 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
         if (currentSolutions.isEmpty()) {
             currentIndex = -1
             boardPanel.showEmptyBoardMessage("Для выбранного цвета решений не существует")
-            statusLabel.text = ""
             bottomMessageLabel.text = ""
             updateControlsState()
             return
@@ -222,7 +215,7 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
             variantsComboBox.addItem("Вариант ${idx + 1}")
         }
 
-        statusLabel.text = "Найдено решений: ${currentSolutions.size}"
+        boardPanel.setSolutionsSummary("Найдено решений: ${currentSolutions.size}")
         showSolutionAt(0)
     }
 
@@ -242,7 +235,6 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
         if (currentSolutions.isEmpty()) {
             currentIndex = -1
             boardPanel.showEmptyBoardMessage("Для N=$n классических расстановок нет")
-            statusLabel.text = ""
             updateControlsState()
             return
         }
@@ -251,14 +243,13 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
             variantsComboBox.addItem("Вариант ${idx + 1}")
         }
 
-        statusLabel.text = "Найдено решений: ${currentSolutions.size}"
+        boardPanel.setSolutionsSummary("Найдено решений: ${currentSolutions.size}")
         showSolutionAt(0)
     }
 
     private fun clearBoardToPlain() {
         stopAutoPlay()
         bottomMessageLabel.text = ""
-        statusLabel.text = ""
         currentSolutions = emptyList()
         currentIndex = -1
         variantsComboBox.removeAllItems()
@@ -310,6 +301,7 @@ private class ChessBoardPanel : JPanel() {
     private var solutionRowsByColumn: IntArray? = null
     private var title: String = "Доска"
     private var overlayMessage: String? = null
+    private var solutionsSummaryUnderBoard: String? = null
 
     private var cellWeights: IntArray? = null
     private var cellColors: Array<CellColor?>? = null
@@ -320,6 +312,9 @@ private class ChessBoardPanel : JPanel() {
     /** Базовый зазор под строкой подсказки и дополнительный отступ до верха доски. */
     private val hintGapBelowPx = 15
     private val hintExtraPaddingBelowPx = 14
+    private val solutionsSummaryBelowBoardPx = 34
+    /** Один размер для «Найдено решений…» и сообщений под доской (в т.ч. об отсутствии решений). */
+    private val boardBottomStatusFontPt = 19f
 
     private fun showEditHint(): Boolean = cellWeights != null || cellColors != null
 
@@ -366,8 +361,15 @@ private class ChessBoardPanel : JPanel() {
         if (sizeChanged) {
             cellWeights = null
             cellColors = null
+            solutionsSummaryUnderBoard = null
         }
 
+        revalidate()
+        repaint()
+    }
+
+    fun setSolutionsSummary(text: String?) {
+        solutionsSummaryUnderBoard = text
         revalidate()
         repaint()
     }
@@ -380,6 +382,7 @@ private class ChessBoardPanel : JPanel() {
         solutionRowsByColumn = null
         title = "Доска ${n}x$n"
         overlayMessage = null
+        solutionsSummaryUnderBoard = null
         revalidate()
         repaint()
     }
@@ -395,6 +398,7 @@ private class ChessBoardPanel : JPanel() {
         solutionRowsByColumn = null
         title = "Нет решений"
         overlayMessage = message
+        solutionsSummaryUnderBoard = null
         repaint()
     }
 
@@ -468,7 +472,8 @@ private class ChessBoardPanel : JPanel() {
     override fun getPreferredSize(): Dimension {
         val extraHint =
             if (showEditHint()) hintGapBelowPx + hintExtraPaddingBelowPx else 0
-        return Dimension(CELL_SIZE * n + 54, CELL_SIZE * n + 86 + extraHint)
+        val extraSummary = if (solutionsSummaryUnderBoard != null) solutionsSummaryBelowBoardPx else 0
+        return Dimension(CELL_SIZE * n + 54, CELL_SIZE * n + 86 + extraHint + extraSummary)
     }
 
     override fun paintComponent(g: Graphics) {
@@ -561,10 +566,17 @@ private class ChessBoardPanel : JPanel() {
             }
         }
 
+        var yBelowBoard = offsetY + CELL_SIZE * n + 24
         overlayMessage?.let {
-            g2.font = g2.font.deriveFont(Font.BOLD, 16f)
+            g2.font = g2.font.deriveFont(Font.BOLD, boardBottomStatusFontPt)
             g2.color = Color(170, 25, 25)
-            g2.drawString(it, 12, offsetY + CELL_SIZE * n + 24)
+            g2.drawString(it, 12, yBelowBoard)
+            yBelowBoard += g2.fontMetrics.height + 4
+        }
+        solutionsSummaryUnderBoard?.let { summary ->
+            g2.font = g2.font.deriveFont(Font.BOLD, boardBottomStatusFontPt)
+            g2.color = Color(0, 130, 55)
+            g2.drawString(summary, 12, yBelowBoard)
         }
     }
 
