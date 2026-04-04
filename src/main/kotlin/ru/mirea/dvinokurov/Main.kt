@@ -35,12 +35,6 @@ private enum class CellColor {
     RED
 }
 
-private enum class EditMode {
-    NONE,
-    WEIGHT,
-    COLOR
-}
-
 fun main() {
     SwingUtilities.invokeLater {
         UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName())
@@ -60,8 +54,6 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
     private val autoPlayButton = JButton("Показать все по очереди")
     private val setColorButton = JButton("Установить цвет")
     private val chooseColorComboBox = JComboBox<String>(arrayOf("Красный", "Синий"))
-    private val chooseColorButton = JButton("Выбери цвет")
-    private var selectedQueenCellColor: CellColor = CellColor.RED
     private val variantsComboBox = JComboBox<String>()
     private val statusLabel = JLabel("")
     private val bottomMessageLabel = JLabel("")
@@ -93,13 +85,6 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
             if (autoPlayTimer.isRunning) stopAutoPlay() else startAutoPlay()
         }
         setColorButton.addActionListener { boardPanel.randomizeColors() }
-        chooseColorButton.addActionListener {
-            selectedQueenCellColor = when (chooseColorComboBox.selectedItem) {
-                "Синий" -> CellColor.BLUE
-                else -> CellColor.RED
-            }
-            bottomMessageLabel.text = ""
-        }
         variantsComboBox.addActionListener {
             val selected = variantsComboBox.selectedIndex
             if (selected >= 0 && selected != currentIndex) {
@@ -157,12 +142,9 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
         panel.add(chooseColorComboBox, gbc)
 
         gbc.gridy = 8
-        panel.add(chooseColorButton, gbc)
-
-        gbc.gridy = 9
         panel.add(JLabel("Выбор варианта:"), gbc)
 
-        gbc.gridy = 10
+        gbc.gridy = 9
         variantsComboBox.preferredSize = Dimension(180, 28)
         panel.add(variantsComboBox, gbc)
 
@@ -172,22 +154,27 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
         variantNavPanel.add(previousButton)
         variantNavPanel.add(nextButton)
 
-        gbc.gridy = 11
+        gbc.gridy = 10
         panel.add(variantNavPanel, gbc)
 
-        gbc.gridy = 12
+        gbc.gridy = 11
         panel.add(autoPlayButton, gbc)
 
-        gbc.gridy = 13
+        gbc.gridy = 12
         gbc.weighty = 1.0
         panel.add(JPanel(), gbc)
 
-        gbc.gridy = 14
+        gbc.gridy = 13
         gbc.weighty = 0.0
         statusLabel.preferredSize = Dimension(180, 52)
         panel.add(statusLabel, gbc)
 
         return panel
+    }
+
+    private fun queenPlacementColorFromCombo(): CellColor = when (chooseColorComboBox.selectedItem) {
+        "Синий" -> CellColor.BLUE
+        else -> CellColor.RED
     }
 
     private fun recalculate() {
@@ -211,16 +198,17 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
             return
         }
 
+        val placementColor = queenPlacementColorFromCombo()
         currentSolutions = solver.solveNQueensAsRows(n) { row, col ->
-            boardPanel.isCellOfColor(row, col, selectedQueenCellColor)
+            boardPanel.isCellOfColor(row, col, placementColor)
         }
         variantsComboBox.removeAllItems()
 
         if (currentSolutions.isEmpty()) {
             currentIndex = -1
-            boardPanel.showEmptyBoardMessage("Для выбранного цвета расстановок нет")
-            statusLabel.text = "Решений нет"
-            bottomMessageLabel.text = "Для выбранного цвета решений не существует."
+            boardPanel.showEmptyBoardMessage("Для выбранного цвета решений не существует")
+            statusLabel.text = ""
+            bottomMessageLabel.text = ""
             updateControlsState()
             return
         }
@@ -249,7 +237,7 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
         if (currentSolutions.isEmpty()) {
             currentIndex = -1
             boardPanel.showEmptyBoardMessage("Для N=$n классических расстановок нет")
-            statusLabel.text = "Решений нет"
+            statusLabel.text = ""
             updateControlsState()
             return
         }
@@ -304,10 +292,19 @@ private class ChessBoardPanel : JPanel() {
 
     private var cellWeights: IntArray? = null
     private var cellColors: Array<CellColor?>? = null
-    private var editMode: EditMode = EditMode.NONE
 
     private val boardOffsetX = 30
     private val boardOffsetY = 46
+    private val hintFirstBaselineY = 40
+    /** Базовый зазор под строкой подсказки и дополнительный отступ до верха доски. */
+    private val hintGapBelowPx = 15
+    private val hintExtraPaddingBelowPx = 14
+
+    private fun showEditHint(): Boolean = cellWeights != null || cellColors != null
+
+    private fun boardTopY(): Int =
+        if (!showEditHint()) boardOffsetY
+        else boardOffsetY + hintGapBelowPx + hintExtraPaddingBelowPx
 
     init {
         border = BorderFactory.createEmptyBorder(12, 12, 12, 12)
@@ -317,19 +314,20 @@ private class ChessBoardPanel : JPanel() {
                 val clickX = e.x
                 val clickY = e.y
 
+                val topY = boardTopY()
                 val withinBoard = clickX >= boardOffsetX &&
                     clickX < boardOffsetX + CELL_SIZE * n &&
-                    clickY >= boardOffsetY &&
-                    clickY < boardOffsetY + CELL_SIZE * n
+                    clickY >= topY &&
+                    clickY < topY + CELL_SIZE * n
                 if (!withinBoard) return
 
                 val col = (clickX - boardOffsetX) / CELL_SIZE
-                val row = (clickY - boardOffsetY) / CELL_SIZE
+                val row = (clickY - topY) / CELL_SIZE
                 if (row !in 0 until n || col !in 0 until n) return
 
-                when (editMode) {
-                    EditMode.WEIGHT -> editCellWeight(row, col)
-                    EditMode.COLOR -> editCellColor(row, col)
+                when {
+                    SwingUtilities.isLeftMouseButton(e) -> editCellColor(row, col)
+                    SwingUtilities.isRightMouseButton(e) -> editCellWeight(row, col)
                     else -> Unit
                 }
             }
@@ -347,7 +345,6 @@ private class ChessBoardPanel : JPanel() {
         if (sizeChanged) {
             cellWeights = null
             cellColors = null
-            editMode = EditMode.NONE
         }
 
         revalidate()
@@ -378,8 +375,8 @@ private class ChessBoardPanel : JPanel() {
 
     fun randomizeWeights() {
         cellWeights = IntArray(n * n) { kotlin.random.Random.nextInt(1, 11) }
-        editMode = EditMode.WEIGHT
         overlayMessage = null
+        revalidate()
         repaint()
     }
 
@@ -387,8 +384,8 @@ private class ChessBoardPanel : JPanel() {
         cellColors = Array<CellColor?>(n * n) {
             if (kotlin.random.Random.nextBoolean()) CellColor.BLUE else CellColor.RED
         }
-        editMode = EditMode.COLOR
         overlayMessage = null
+        revalidate()
         repaint()
     }
 
@@ -436,7 +433,9 @@ private class ChessBoardPanel : JPanel() {
     }
 
     override fun getPreferredSize(): Dimension {
-        return Dimension(CELL_SIZE * n + 54, CELL_SIZE * n + 86)
+        val extraHint =
+            if (showEditHint()) hintGapBelowPx + hintExtraPaddingBelowPx else 0
+        return Dimension(CELL_SIZE * n + 54, CELL_SIZE * n + 86 + extraHint)
     }
 
     override fun paintComponent(g: Graphics) {
@@ -446,8 +445,22 @@ private class ChessBoardPanel : JPanel() {
         g2.color = Color(35, 35, 35)
         g2.drawString(title, 12, 24)
 
+        if (showEditHint()) {
+            g2.font = g2.font.deriveFont(Font.PLAIN, 12f)
+            g2.color = Color(0, 110, 40)
+            val w = cellWeights != null
+            val c = cellColors != null
+            val hint = when {
+                w && c -> "ЛКМ — изменить цвет · ПКМ — изменить вес"
+                w -> "ПКМ — изменить вес"
+                else -> "ЛКМ — изменить цвет"
+            }
+            g2.drawString(hint, 12, hintFirstBaselineY)
+            g2.font = g2.font.deriveFont(Font.BOLD, 18f)
+        }
+
         val offsetX = boardOffsetX
-        val offsetY = boardOffsetY
+        val offsetY = boardTopY()
 
         // Рисуем основу доски
         for (row in 0 until n) {
