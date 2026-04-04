@@ -498,7 +498,8 @@ private class ChessBoardPanel : JPanel() {
         // Рисуем основу доски
         for (row in 0 until n) {
             for (col in 0 until n) {
-                val base = if ((row + col) % 2 == 0) Color(240, 217, 181) else Color(181, 136, 99)
+                val base =
+                    if ((row + col) % 2 == 0) Color(218, 188, 148) else Color(125, 82, 48)
                 g2.color = base
                 g2.fillRect(offsetX + col * CELL_SIZE, offsetY + row * CELL_SIZE, CELL_SIZE, CELL_SIZE)
             }
