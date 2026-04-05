@@ -56,6 +56,8 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
     private val setColorButton = JButton("Установить цвет")
     private val chooseColorComboBox = JComboBox<String>(arrayOf("Красный", "Синий"))
     private val variantsComboBox = JComboBox<String>()
+    private val sortByWeightAscButton = JButton("По возрастанию веса")
+    private val sortByWeightDescButton = JButton("По убыванию веса")
     private val bottomMessageLabel = JLabel("")
 
     private var currentSolutions: List<IntArray> = emptyList()
@@ -79,19 +81,27 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
         calculateButton.addActionListener { recalculate() }
         calculateBasicButton.addActionListener { recalculateBasic() }
         clearBoardButton.addActionListener { clearBoardToPlain() }
-        calculateWeightButton.addActionListener { boardPanel.randomizeWeights() }
+        calculateWeightButton.addActionListener {
+            boardPanel.randomizeWeights()
+            updateControlsState()
+        }
         previousButton.addActionListener { showSolutionAt(currentIndex - 1) }
         nextButton.addActionListener { showSolutionAt(currentIndex + 1) }
         autoPlayButton.addActionListener {
             if (autoPlayTimer.isRunning) stopAutoPlay() else startAutoPlay()
         }
-        setColorButton.addActionListener { boardPanel.randomizeColors() }
+        setColorButton.addActionListener {
+            boardPanel.randomizeColors()
+            updateControlsState()
+        }
         variantsComboBox.addActionListener {
             val selected = variantsComboBox.selectedIndex
             if (selected >= 0 && selected != currentIndex) {
                 showSolutionAt(selected)
             }
         }
+        sortByWeightAscButton.addActionListener { sortCurrentSolutions(ascending = true) }
+        sortByWeightDescButton.addActionListener { sortCurrentSolutions(ascending = false) }
 
         boardPanel.updateBoardSize(8)
         updateControlsState()
@@ -152,19 +162,32 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
         variantsComboBox.preferredSize = Dimension(180, 28)
         panel.add(variantsComboBox, gbc)
 
+        gbc.gridy = 11
+        panel.add(JLabel("Сортировка по сумме весов:"), gbc)
+
+        val sortPanel = JPanel(FlowLayout(FlowLayout.CENTER, 6, 0))
+        sortByWeightAscButton.toolTipText =
+            "Доступно, если на доске заданы и цвета клеток, и веса. Учитывается сумма весов клеток под ферзями."
+        sortByWeightDescButton.toolTipText = sortByWeightAscButton.toolTipText
+        sortPanel.add(sortByWeightAscButton)
+        sortPanel.add(sortByWeightDescButton)
+
+        gbc.gridy = 12
+        panel.add(sortPanel, gbc)
+
         val variantNavPanel = JPanel(FlowLayout(FlowLayout.CENTER, 8, 0))
         previousButton.preferredSize = Dimension(72, 32)
         nextButton.preferredSize = Dimension(72, 32)
         variantNavPanel.add(previousButton)
         variantNavPanel.add(nextButton)
 
-        gbc.gridy = 11
+        gbc.gridy = 13
         panel.add(variantNavPanel, gbc)
 
-        gbc.gridy = 12
+        gbc.gridy = 14
         panel.add(autoPlayButton, gbc)
 
-        gbc.gridy = 13
+        gbc.gridy = 15
         gbc.weighty = 1.0
         panel.add(JPanel(), gbc)
 
@@ -275,6 +298,20 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
         updateControlsState()
     }
 
+    private fun sortCurrentSolutions(ascending: Boolean) {
+        if (currentSolutions.size <= 1) return
+        if (!boardPanel.hasWeightsAndColors()) return
+        stopAutoPlay()
+        val bySum = compareBy<IntArray> { boardPanel.sumWeightsForSolution(it) }
+        currentSolutions =
+            if (ascending) currentSolutions.sortedWith(bySum) else currentSolutions.sortedWith(bySum.reversed())
+        variantsComboBox.removeAllItems()
+        currentSolutions.indices.forEach { idx ->
+            variantsComboBox.addItem("Вариант ${idx + 1}")
+        }
+        showSolutionAt(0)
+    }
+
     private fun showSolutionAt(index: Int) {
         if (currentSolutions.isEmpty() || index !in currentSolutions.indices) {
             return
@@ -289,10 +326,16 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
     private fun updateControlsState() {
         val hasSolutions = currentSolutions.isNotEmpty()
         val isAutoPlaying = autoPlayTimer.isRunning
+        val canSortByWeight =
+            hasSolutions &&
+                currentSolutions.size > 1 &&
+                boardPanel.hasWeightsAndColors()
         variantsComboBox.isEnabled = hasSolutions
         previousButton.isEnabled = hasSolutions && currentIndex > 0 && !isAutoPlaying
         nextButton.isEnabled = hasSolutions && currentIndex in 0 until currentSolutions.lastIndex && !isAutoPlaying
         autoPlayButton.isEnabled = hasSolutions
+        sortByWeightAscButton.isEnabled = canSortByWeight && !isAutoPlaying
+        sortByWeightDescButton.isEnabled = canSortByWeight && !isAutoPlaying
     }
 }
 
@@ -403,6 +446,19 @@ private class ChessBoardPanel : JPanel() {
     }
 
     fun areCellColorsInitialized(): Boolean = cellColors != null
+
+    fun hasWeightsAndColors(): Boolean = cellWeights != null && cellColors != null
+
+    /** Сумма весов клеток, на которых стоят ферзи в данном решении. */
+    fun sumWeightsForSolution(rowsByColumn: IntArray): Int {
+        val w = cellWeights ?: return 0
+        var sum = 0
+        for (col in rowsByColumn.indices) {
+            val row = rowsByColumn[col]
+            sum += w[row * n + col]
+        }
+        return sum
+    }
 
     fun isCellOfColor(row: Int, col: Int, desiredColor: CellColor): Boolean {
         val colors = cellColors ?: return false
