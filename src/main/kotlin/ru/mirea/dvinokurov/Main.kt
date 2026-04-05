@@ -1,5 +1,6 @@
 package ru.mirea.dvinokurov
 
+import java.awt.BasicStroke
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Dimension
@@ -44,7 +45,7 @@ fun main() {
 
 private class QueensFrame : JFrame("Задача о N ферзях") {
     private val solver = QueensPuzzleSolver()
-    private val boardPanel = ChessBoardPanel()
+    private val boardPanel = ChessBoardPanel(solver) { cellAllowedForFixedQueens() }
     private val sizeSpinner = JSpinner(SpinnerNumberModel(8, MIN_N, MAX_N, 1))
     private val calculateButton = JButton("Рассчитать")
     private val calculateBasicButton = JButton("Рассчитать без настроек")
@@ -199,6 +200,15 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
         else -> CellColor.RED
     }
 
+    /** Допустимость клетки при проверке фиксаций (совпадает с режимом «Рассчитать» при заданных цветах). */
+    private fun cellAllowedForFixedQueens(): (Int, Int) -> Boolean {
+        if (!boardPanel.areCellColorsInitialized()) {
+            return { _, _ -> true }
+        }
+        val placementColor = queenPlacementColorFromCombo()
+        return { r, c -> boardPanel.isCellOfColor(r, c, placementColor) }
+    }
+
     private fun recalculate() {
         stopAutoPlay()
         bottomMessageLabel.text = ""
@@ -221,7 +231,10 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
         }
 
         val placementColor = queenPlacementColorFromCombo()
-        currentSolutions = solver.solveNQueensAsRows(n) { row, col ->
+        currentSolutions = solver.solveNQueensAsRows(
+            n,
+            boardPanel.fixedRowsSnapshot(),
+        ) { row, col ->
             boardPanel.isCellOfColor(row, col, placementColor)
         }
         variantsComboBox.removeAllItems()
@@ -252,7 +265,7 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
         }
 
         boardPanel.updateBoardSize(n)
-        currentSolutions = solver.solveNQueensAsRows(n)
+        currentSolutions = solver.solveNQueensAsRows(n, boardPanel.fixedRowsSnapshot())
         variantsComboBox.removeAllItems()
 
         if (currentSolutions.isEmpty()) {
@@ -339,7 +352,10 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
     }
 }
 
-private class ChessBoardPanel : JPanel() {
+private class ChessBoardPanel(
+    private val solver: QueensPuzzleSolver,
+    private val cellAllowedSupplier: () -> (Int, Int) -> Boolean,
+) : JPanel() {
     private var n: Int = 8
     private var solutionRowsByColumn: IntArray? = null
     private var title: String = "Доска"
@@ -349,12 +365,24 @@ private class ChessBoardPanel : JPanel() {
     private var cellWeights: IntArray? = null
     private var cellColors: Array<CellColor?>? = null
 
+    /** Строка ферзя в столбце или -1, если столбец не зафиксирован. */
+    private var fixedRowsByColumn: IntArray = IntArray(n) { -1 }
+
     private val boardOffsetX = 30
     private val boardOffsetY = 46
     private val hintFirstBaselineY = 40
     /** Базовый зазор под строкой подсказки и дополнительный отступ до верха доски. */
     private val hintGapBelowPx = 15
     private val hintExtraPaddingBelowPx = 14
+    /** Высота полосы с крестиками (приоритеты по столбцам). */
+    private val lockStripHeightPx = 18
+    /** Пустая строка сразу под полосой крестиков (панель приоритетов). */
+    private val emptyLineBetweenPrioritiesAndBoardPx = 14
+    /** Место под подписи столбцов 1…N над клетками. */
+    private val columnLabelSpaceAboveGridPx = 12
+
+    private fun headerHeightAboveGridPx(): Int =
+        lockStripHeightPx + emptyLineBetweenPrioritiesAndBoardPx + columnLabelSpaceAboveGridPx
     private val solutionsSummaryBelowBoardPx = 34
     /** Один размер для «Найдено решений…» и сообщений под доской (в т.ч. об отсутствии решений). */
     private val boardBottomStatusFontPt = 19f
@@ -365,6 +393,9 @@ private class ChessBoardPanel : JPanel() {
         if (!showEditHint()) boardOffsetY
         else boardOffsetY + hintGapBelowPx + hintExtraPaddingBelowPx
 
+    /** Верхняя граница клеток доски (под полосой приоритетов, подписями и зазором). */
+    private fun gridTopY(): Int = boardTopY() + headerHeightAboveGridPx()
+
     init {
         border = BorderFactory.createEmptyBorder(12, 12, 12, 12)
 
@@ -373,7 +404,11 @@ private class ChessBoardPanel : JPanel() {
                 val clickX = e.x
                 val clickY = e.y
 
-                val topY = boardTopY()
+                if (SwingUtilities.isLeftMouseButton(e) && handleColumnLockClick(clickX, clickY)) {
+                    return
+                }
+
+                val topY = gridTopY()
                 val withinBoard = clickX >= boardOffsetX &&
                     clickX < boardOffsetX + CELL_SIZE * n &&
                     clickY >= topY &&
@@ -385,12 +420,79 @@ private class ChessBoardPanel : JPanel() {
                 if (row !in 0 until n || col !in 0 until n) return
 
                 when {
+                    SwingUtilities.isLeftMouseButton(e) && e.isShiftDown ->
+                        setFixedQueenAtColumn(col, row)
                     SwingUtilities.isLeftMouseButton(e) -> editCellColor(row, col)
                     SwingUtilities.isRightMouseButton(e) -> editCellWeight(row, col)
                     else -> Unit
                 }
             }
         })
+    }
+
+    fun fixedRowsSnapshot(): IntArray = fixedRowsByColumn.copyOf()
+
+    private fun resetFixedRows() {
+        fixedRowsByColumn = IntArray(n) { -1 }
+    }
+
+    private fun lockStripBottomY(): Int = boardTopY() + lockStripHeightPx
+
+    private fun handleColumnLockClick(clickX: Int, clickY: Int): Boolean {
+        val yTop = boardTopY()
+        val yBottom = lockStripBottomY()
+        if (clickY < yTop || clickY >= yBottom) return false
+        if (clickX < boardOffsetX || clickX >= boardOffsetX + CELL_SIZE * n) return false
+        val col = (clickX - boardOffsetX) / CELL_SIZE
+        if (col !in 0 until n) return false
+        toggleColumnLock(col)
+        return true
+    }
+
+    private fun toggleColumnLock(col: Int) {
+        if (fixedRowsByColumn[col] >= 0) {
+            fixedRowsByColumn[col] = -1
+            repaint()
+            return
+        }
+        val allow = cellAllowedSupplier()
+        val trial = fixedRowsByColumn.copyOf()
+        var chosen: Int? = null
+        for (row in 0 until n) {
+            trial[col] = row
+            if (solver.hasSolution(n, trial, allow)) {
+                chosen = row
+                break
+            }
+        }
+        if (chosen == null) {
+            JOptionPane.showMessageDialog(
+                this,
+                "Нет расстановки с учётом текущих фиксаций и допустимых клеток (цвета).",
+                "Фиксация столбца",
+                JOptionPane.WARNING_MESSAGE,
+            )
+            return
+        }
+        fixedRowsByColumn[col] = chosen
+        repaint()
+    }
+
+    private fun setFixedQueenAtColumn(col: Int, row: Int) {
+        val allow = cellAllowedSupplier()
+        val trial = fixedRowsByColumn.copyOf()
+        trial[col] = row
+        if (!solver.hasSolution(n, trial, allow)) {
+            JOptionPane.showMessageDialog(
+                this,
+                "Ферзь в этой клетке несовместим с остальными фиксациями или цветом клеток.",
+                "Фиксация ферзя",
+                JOptionPane.WARNING_MESSAGE,
+            )
+            return
+        }
+        fixedRowsByColumn[col] = row
+        repaint()
     }
 
     fun updateBoardSize(newSize: Int) {
@@ -405,6 +507,7 @@ private class ChessBoardPanel : JPanel() {
             cellWeights = null
             cellColors = null
             solutionsSummaryUnderBoard = null
+            resetFixedRows()
         }
 
         revalidate()
@@ -426,6 +529,7 @@ private class ChessBoardPanel : JPanel() {
         title = "Доска ${n}x$n"
         overlayMessage = null
         solutionsSummaryUnderBoard = null
+        resetFixedRows()
         revalidate()
         repaint()
     }
@@ -529,7 +633,10 @@ private class ChessBoardPanel : JPanel() {
         val extraHint =
             if (showEditHint()) hintGapBelowPx + hintExtraPaddingBelowPx else 0
         val extraSummary = if (solutionsSummaryUnderBoard != null) solutionsSummaryBelowBoardPx else 0
-        return Dimension(CELL_SIZE * n + 54, CELL_SIZE * n + 86 + extraHint + extraSummary)
+        return Dimension(
+            CELL_SIZE * n + 54,
+            CELL_SIZE * n + 86 + extraHint + extraSummary + headerHeightAboveGridPx(),
+        )
     }
 
     override fun paintComponent(g: Graphics) {
@@ -538,6 +645,17 @@ private class ChessBoardPanel : JPanel() {
         g2.font = g2.font.deriveFont(Font.BOLD, 18f)
         g2.color = Color(35, 35, 35)
         g2.drawString(title, 12, 24)
+
+        if (!showEditHint()) {
+            g2.font = g2.font.deriveFont(Font.PLAIN, 12f)
+            g2.color = Color(0, 90, 35)
+            g2.drawString(
+                "Shift + ЛКМ - Установка приоритета агента",
+                12,
+                hintFirstBaselineY,
+            )
+            g2.font = g2.font.deriveFont(Font.BOLD, 18f)
+        }
 
         if (showEditHint()) {
             g2.font = g2.font.deriveFont(Font.PLAIN, 12f)
@@ -552,16 +670,21 @@ private class ChessBoardPanel : JPanel() {
                     ""
                 }
             val hint = when {
-                w && c -> "ЛКМ — изменить цвет · ПКМ — изменить вес$weightsSumSuffix"
-                w -> "ПКМ — изменить вес$weightsSumSuffix"
-                else -> "ЛКМ — изменить цвет"
+                w && c ->
+                    "ЛКМ — цвет · ПКМ — вес · Shift + ЛКМ - Установка приоритета агента$weightsSumSuffix"
+                w ->
+                    "ПКМ — вес · Shift + ЛКМ - Установка приоритета агента$weightsSumSuffix"
+                else ->
+                    "ЛКМ — цвет · Shift + ЛКМ - Установка приоритета агента"
             }
             g2.drawString(hint, 12, hintFirstBaselineY)
             g2.font = g2.font.deriveFont(Font.BOLD, 18f)
         }
 
         val offsetX = boardOffsetX
-        val offsetY = boardTopY()
+        val gridTop = gridTopY()
+        val lockBottom = lockStripBottomY()
+        drawColumnLockStrip(g2, offsetX, boardTopY(), lockBottom)
 
         // Рисуем основу доски
         for (row in 0 until n) {
@@ -569,7 +692,7 @@ private class ChessBoardPanel : JPanel() {
                 val base =
                     if ((row + col) % 2 == 0) Color(218, 188, 148) else Color(125, 82, 48)
                 g2.color = base
-                g2.fillRect(offsetX + col * CELL_SIZE, offsetY + row * CELL_SIZE, CELL_SIZE, CELL_SIZE)
+                g2.fillRect(offsetX + col * CELL_SIZE, gridTop + row * CELL_SIZE, CELL_SIZE, CELL_SIZE)
             }
         }
 
@@ -582,11 +705,11 @@ private class ChessBoardPanel : JPanel() {
                     when (colors[idx]) {
                         CellColor.BLUE -> {
                             g2.color = Color(0, 102, 204, 110)
-                            g2.fillRect(offsetX + col * CELL_SIZE, offsetY + row * CELL_SIZE, CELL_SIZE, CELL_SIZE)
+                            g2.fillRect(offsetX + col * CELL_SIZE, gridTop + row * CELL_SIZE, CELL_SIZE, CELL_SIZE)
                         }
                         CellColor.RED -> {
                             g2.color = Color(220, 50, 50, 110)
-                            g2.fillRect(offsetX + col * CELL_SIZE, offsetY + row * CELL_SIZE, CELL_SIZE, CELL_SIZE)
+                            g2.fillRect(offsetX + col * CELL_SIZE, gridTop + row * CELL_SIZE, CELL_SIZE, CELL_SIZE)
                         }
                         null -> Unit
                     }
@@ -596,9 +719,9 @@ private class ChessBoardPanel : JPanel() {
 
         // Обводка доски
         g2.color = Color(20, 20, 20)
-        g2.drawRect(offsetX, offsetY, CELL_SIZE * n, CELL_SIZE * n)
+        g2.drawRect(offsetX, gridTop, CELL_SIZE * n, CELL_SIZE * n)
 
-        drawBoardCoordinates(g2, offsetX, offsetY)
+        drawBoardCoordinates(g2, offsetX, gridTop)
 
         // Отображаем веса клеток поверх фона
         val weights = cellWeights
@@ -610,26 +733,37 @@ private class ChessBoardPanel : JPanel() {
                     val w = weights[idx]
                     val textColor = if (colors != null) Color.WHITE else Color(30, 30, 30)
                     g2.color = textColor
-                    g2.drawString(w.toString(), offsetX + col * CELL_SIZE + 6, offsetY + row * CELL_SIZE + 16)
+                    g2.drawString(w.toString(), offsetX + col * CELL_SIZE + 6, gridTop + row * CELL_SIZE + 16)
                 }
             }
             g2.font = g2.font.deriveFont(Font.BOLD, 18f)
         }
 
-        // Рисуем ферзей (чёрные, как и раньше)
+        // Ферзи: полное решение или только зафиксированные позиции
         val queens = solutionRowsByColumn
-        if (queens != null) {
-            g2.font = g2.font.deriveFont(Font.PLAIN, 42f)
-            g2.color = Color.BLACK
-            for (col in queens.indices) {
-                val row = queens[col]
-                val x = offsetX + col * CELL_SIZE + CELL_SIZE / 4
-                val y = offsetY + row * CELL_SIZE + (CELL_SIZE * 0.75).toInt()
-                g2.drawString("\u265B", x, y)
+        g2.font = g2.font.deriveFont(Font.PLAIN, 42f)
+        when {
+            queens != null -> {
+                g2.font = g2.font.deriveFont(Font.PLAIN, 42f)
+                g2.color = Color.BLACK
+                for (col in queens.indices) {
+                    val row = queens[col]
+                    drawQueenGlyph(g2, offsetX, gridTop, col, row)
+                }
+            }
+            else -> {
+                g2.font = g2.font.deriveFont(Font.PLAIN, 42f)
+                g2.color = Color(55, 55, 55)
+                for (col in 0 until n) {
+                    val row = fixedRowsByColumn[col]
+                    if (row >= 0) {
+                        drawQueenGlyph(g2, offsetX, gridTop, col, row)
+                    }
+                }
             }
         }
 
-        var yBelowBoard = offsetY + CELL_SIZE * n + 24
+        var yBelowBoard = gridTop + CELL_SIZE * n + 24
         overlayMessage?.let {
             g2.font = g2.font.deriveFont(Font.BOLD, boardBottomStatusFontPt)
             g2.color = Color(170, 25, 25)
@@ -641,6 +775,37 @@ private class ChessBoardPanel : JPanel() {
             g2.color = Color(0, 130, 55)
             g2.drawString(summary, 12, yBelowBoard)
         }
+    }
+
+    private fun drawColumnLockStrip(g2: Graphics2D, offsetX: Int, yTop: Int, yBottom: Int) {
+        val oldStroke = g2.stroke
+        val h = yBottom - yTop
+        for (col in 0 until n) {
+            val x0 = offsetX + col * CELL_SIZE
+            val locked = fixedRowsByColumn[col] >= 0
+            g2.color = if (locked) Color(255, 228, 228) else Color(236, 236, 236)
+            g2.fillRect(x0, yTop, CELL_SIZE, h)
+            g2.color = if (locked) Color(175, 28, 28) else Color(72, 72, 72)
+            g2.stroke = BasicStroke(2f)
+            val padX = 20
+            val padY = 5.coerceAtMost(h / 2 - 2)
+            val x1 = x0 + padX
+            val x2 = x0 + CELL_SIZE - padX
+            val ya = yTop + padY
+            val yb = yBottom - padY
+            g2.drawLine(x1, ya, x2, yb)
+            g2.drawLine(x2, ya, x1, yb)
+            g2.stroke = BasicStroke(1f)
+            g2.color = Color(130, 130, 130)
+            g2.drawRect(x0, yTop, CELL_SIZE - 1, h - 1)
+        }
+        g2.stroke = oldStroke
+    }
+
+    private fun drawQueenGlyph(g2: Graphics2D, offsetX: Int, gridTop: Int, col: Int, row: Int) {
+        val x = offsetX + col * CELL_SIZE + CELL_SIZE / 4
+        val y = gridTop + row * CELL_SIZE + (CELL_SIZE * 0.75).toInt()
+        g2.drawString("\u265B", x, y)
     }
 
     private fun drawBoardCoordinates(g2: Graphics2D, offsetX: Int, offsetY: Int) {
