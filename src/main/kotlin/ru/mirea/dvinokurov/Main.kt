@@ -167,7 +167,7 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
 
         val sortPanel = JPanel(FlowLayout(FlowLayout.CENTER, 6, 0))
         sortByWeightAscButton.toolTipText =
-            "Доступно, если на доске заданы и цвета клеток, и веса. Учитывается сумма весов клеток под ферзями."
+            "Доступно при заданных весах клеток. Сортировка по сумме весов всех ферзей в каждом варианте."
         sortByWeightDescButton.toolTipText = sortByWeightAscButton.toolTipText
         sortPanel.add(sortByWeightAscButton)
         sortPanel.add(sortByWeightDescButton)
@@ -300,7 +300,7 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
 
     private fun sortCurrentSolutions(ascending: Boolean) {
         if (currentSolutions.size <= 1) return
-        if (!boardPanel.hasWeightsAndColors()) return
+        if (!boardPanel.hasWeights()) return
         stopAutoPlay()
         val bySum = compareBy<IntArray> { boardPanel.sumWeightsForSolution(it) }
         currentSolutions =
@@ -329,7 +329,7 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
         val canSortByWeight =
             hasSolutions &&
                 currentSolutions.size > 1 &&
-                boardPanel.hasWeightsAndColors()
+                boardPanel.hasWeights()
         variantsComboBox.isEnabled = hasSolutions
         previousButton.isEnabled = hasSolutions && currentIndex > 0 && !isAutoPlaying
         nextButton.isEnabled = hasSolutions && currentIndex in 0 until currentSolutions.lastIndex && !isAutoPlaying
@@ -447,7 +447,7 @@ private class ChessBoardPanel : JPanel() {
 
     fun areCellColorsInitialized(): Boolean = cellColors != null
 
-    fun hasWeightsAndColors(): Boolean = cellWeights != null && cellColors != null
+    fun hasWeights(): Boolean = cellWeights != null
 
     /** Сумма весов клеток, на которых стоят ферзи в данном решении. */
     fun sumWeightsForSolution(rowsByColumn: IntArray): Int {
@@ -544,9 +544,16 @@ private class ChessBoardPanel : JPanel() {
             g2.color = Color(0, 110, 40)
             val w = cellWeights != null
             val c = cellColors != null
+            val queens = solutionRowsByColumn
+            val weightsSumSuffix =
+                if (cellWeights != null && queens != null) {
+                    " · Сумма весов всех ферзей: ${sumWeightsForSolution(queens)}"
+                } else {
+                    ""
+                }
             val hint = when {
-                w && c -> "ЛКМ — изменить цвет · ПКМ — изменить вес"
-                w -> "ПКМ — изменить вес"
+                w && c -> "ЛКМ — изменить цвет · ПКМ — изменить вес$weightsSumSuffix"
+                w -> "ПКМ — изменить вес$weightsSumSuffix"
                 else -> "ЛКМ — изменить цвет"
             }
             g2.drawString(hint, 12, hintFirstBaselineY)
