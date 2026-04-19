@@ -1,35 +1,23 @@
-package ru.mirea.dvinokurov
+package ru.mirea.dvinokurov.queens
 
-class QueensPuzzleSolver {
+import ru.mirea.dvinokurov.queens.AgentState
+import ru.mirea.dvinokurov.repository.KnowledgeBase
+import ru.mirea.dvinokurov.queens.StateColor
 
-    fun solveNQueens(n: Int): List<List<Queen>> {
-        val result = ArrayList<List<Queen>>()
-        val queens = ArrayList<Queen>()
-        fun backtracking(prevQueen: Queen?, currentCol: Int) {
-            if (currentCol == n) {
-                result.add(ArrayList(queens))
-                return
-            }
-            for (row in 0 until n) {
-                val queen = Queen(row, currentCol, prevQueen)
-                if (queen.hasPlace()) {
-                    queens.add(queen)
-                    backtracking(queen, currentCol + 1)
-                    queens.removeLast()
-                }
-            }
-        }
-        backtracking(null, 0)
-        return result
-    }
+class QueensPuzzleSolver(
+    private val knowledgeBase: KnowledgeBase,
+) {
 
-    fun solveNQueensAsRows(n: Int): List<IntArray> =
+    private fun agentState(n: Int, row: Int, col: Int): AgentState =
+        knowledgeBase.getAgentState(n, row, col)
+
+    fun solveNQueensAsRows(n: Int): List<QueenSolution> =
         solveNQueensAsRows(n, IntArray(n) { -1 }) { _, _ -> true }
 
-    fun solveNQueensAsRows(n: Int, cellAllowed: (row: Int, col: Int) -> Boolean): List<IntArray> =
+    fun solveNQueensAsRows(n: Int, cellAllowed: (row: Int, col: Int) -> Boolean): List<QueenSolution> =
         solveNQueensAsRows(n, IntArray(n) { -1 }, cellAllowed)
 
-    fun solveNQueensAsRows(n: Int, fixedRowsByColumn: IntArray): List<IntArray> =
+    fun solveNQueensAsRows(n: Int, fixedRowsByColumn: IntArray): List<QueenSolution> =
         solveNQueensAsRows(n, fixedRowsByColumn) { _, _ -> true }
 
     /**
@@ -39,22 +27,41 @@ class QueensPuzzleSolver {
         n: Int,
         fixedRowsByColumn: IntArray,
         cellAllowed: (row: Int, col: Int) -> Boolean,
-    ): List<IntArray> {
+    ): List<QueenSolution> {
         if (n <= 0) return emptyList()
         require(fixedRowsByColumn.size == n)
 
-        val result = ArrayList<IntArray>()
+        val result = ArrayList<QueenSolution>()
         val rowsByColumn = IntArray(n)
+
+        fun appendSolution() {
+            var totalCost = 0
+            var unified: StateColor? = null
+            for (c in 0 until n) {
+                val r = rowsByColumn[c]
+                val st = agentState(n, r, c)
+                totalCost += st.cost
+                unified = st.color
+            }
+            result.add(
+                QueenSolution(
+                    rowsByColumn.clone(),
+                    totalCost,
+                    unified ?: StateColor.RED,
+                ),
+            )
+        }
 
         fun backtracking(prevQueen: Queen?, currentCol: Int) {
             if (currentCol == n) {
-                result.add(rowsByColumn.clone())
+                appendSolution()
                 return
             }
             val fixedRow = fixedRowsByColumn[currentCol]
             if (fixedRow >= 0) {
                 if (!cellAllowed(fixedRow, currentCol)) return
-                val queen = Queen(fixedRow, currentCol, prevQueen)
+                val st = agentState(n, fixedRow, currentCol)
+                val queen = Queen(fixedRow, currentCol, st, prevQueen)
                 if (!queen.hasPlace()) return
                 rowsByColumn[currentCol] = fixedRow
                 backtracking(queen, currentCol + 1)
@@ -62,7 +69,8 @@ class QueensPuzzleSolver {
             }
             for (row in 0 until n) {
                 if (!cellAllowed(row, currentCol)) continue
-                val queen = Queen(row, currentCol, prevQueen)
+                val st = agentState(n, row, currentCol)
+                val queen = Queen(row, currentCol, st, prevQueen)
                 if (!queen.hasPlace()) continue
                 rowsByColumn[currentCol] = row
                 backtracking(queen, currentCol + 1)
@@ -87,13 +95,15 @@ class QueensPuzzleSolver {
             val fixedRow = fixedRowsByColumn[currentCol]
             if (fixedRow >= 0) {
                 if (!cellAllowed(fixedRow, currentCol)) return false
-                val queen = Queen(fixedRow, currentCol, prevQueen)
+                val st = agentState(n, fixedRow, currentCol)
+                val queen = Queen(fixedRow, currentCol, st, prevQueen)
                 if (!queen.hasPlace()) return false
                 return backtracking(queen, currentCol + 1)
             }
             for (row in 0 until n) {
                 if (!cellAllowed(row, currentCol)) continue
-                val queen = Queen(row, currentCol, prevQueen)
+                val st = agentState(n, row, currentCol)
+                val queen = Queen(row, currentCol, st, prevQueen)
                 if (!queen.hasPlace()) continue
                 if (backtracking(queen, currentCol + 1)) return true
             }

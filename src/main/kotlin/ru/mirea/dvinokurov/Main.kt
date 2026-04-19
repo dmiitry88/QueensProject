@@ -1,5 +1,11 @@
 package ru.mirea.dvinokurov
 
+import ru.mirea.dvinokurov.queens.AgentState
+import ru.mirea.dvinokurov.queens.QueenSolution
+import ru.mirea.dvinokurov.queens.QueensPuzzleSolver
+import ru.mirea.dvinokurov.queens.StateColor
+import ru.mirea.dvinokurov.repository.KnowledgeBase
+import ru.mirea.dvinokurov.repository.SQLiteKnowledgeBase
 import java.awt.BasicStroke
 import java.awt.BorderLayout
 import java.awt.Color
@@ -20,9 +26,11 @@ import javax.swing.JFrame
 import javax.swing.JLabel
 import javax.swing.JOptionPane
 import javax.swing.JPanel
+import javax.swing.JScrollPane
 import javax.swing.JSpinner
 import javax.swing.SpinnerNumberModel
 import javax.swing.SwingUtilities
+import javax.swing.JTextArea
 import javax.swing.Timer
 import javax.swing.UIManager
 
@@ -30,11 +38,6 @@ private const val CELL_SIZE = 64
 private const val MIN_N = 1
 private const val MAX_N = 16
 private const val AUTO_PLAY_DELAY_MS = 900
-
-private enum class CellColor {
-    BLUE,
-    RED
-}
 
 fun main() {
     SwingUtilities.invokeLater {
@@ -44,8 +47,15 @@ fun main() {
 }
 
 private class QueensFrame : JFrame("Задача о N ферзях") {
-    private val solver = QueensPuzzleSolver()
-    private val boardPanel = ChessBoardPanel(solver) { cellAllowedForFixedQueens() }
+    private val knowledgeBase: KnowledgeBase = SQLiteKnowledgeBase()
+    private val solver = QueensPuzzleSolver(knowledgeBase)
+    private val dbPreviewArea = JTextArea()
+    private val boardPanel = ChessBoardPanel(
+        knowledgeBase,
+        solver,
+        { cellAllowedForFixedQueens() },
+        { refreshDatabasePreview() },
+    )
     private val sizeSpinner = JSpinner(SpinnerNumberModel(8, MIN_N, MAX_N, 1))
     private val calculateButton = JButton("Рассчитать")
     private val calculateBasicButton = JButton("Рассчитать без настроек")
@@ -55,13 +65,13 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
     private val nextButton = JButton("▶")
     private val autoPlayButton = JButton("Показать все по очереди")
     private val setColorButton = JButton("Установить цвет")
-    private val chooseColorComboBox = JComboBox<String>(arrayOf("Красный", "Синий"))
+    private val chooseColorComboBox = JComboBox<String>(arrayOf("Красный", "Синий", "Зелёный"))
     private val variantsComboBox = JComboBox<String>()
-    private val sortByWeightAscButton = JButton("По возрастанию веса")
-    private val sortByWeightDescButton = JButton("По убыванию веса")
+    private val sortByWeightAscButton = JButton("По возрастанию стоимости")
+    private val sortByWeightDescButton = JButton("По убыванию стоимости")
     private val bottomMessageLabel = JLabel("")
 
-    private var currentSolutions: List<IntArray> = emptyList()
+    private var currentSolutions: List<QueenSolution> = emptyList()
     private var currentIndex = -1
     private val autoPlayTimer = Timer(AUTO_PLAY_DELAY_MS) {
         if (currentSolutions.isEmpty()) {
@@ -105,6 +115,7 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
         sortByWeightDescButton.addActionListener { sortCurrentSolutions(ascending = false) }
 
         boardPanel.updateBoardSize(8)
+        refreshDatabasePreview()
         updateControlsState()
 
         pack()
@@ -112,11 +123,46 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
     }
 
     private fun createBottomPanel(): JPanel {
-        val panel = JPanel(FlowLayout(FlowLayout.RIGHT))
-        panel.border = BorderFactory.createEmptyBorder(0, 0, 8, 16)
+        val panel = JPanel(BorderLayout(0, 8))
+        panel.border = BorderFactory.createEmptyBorder(0, 12, 8, 16)
+
+        val topRow = JPanel(FlowLayout(FlowLayout.RIGHT, 0, 0))
         bottomMessageLabel.preferredSize = Dimension(420, 20)
-        panel.add(bottomMessageLabel)
+        topRow.add(bottomMessageLabel)
+
+        dbPreviewArea.isEditable = false
+        dbPreviewArea.lineWrap = false
+        dbPreviewArea.rows = 5
+        dbPreviewArea.font = Font(Font.MONOSPACED, Font.PLAIN, 12)
+        val scroll = JScrollPane(dbPreviewArea)
+        scroll.preferredSize = Dimension(760, 130)
+        scroll.border = BorderFactory.createTitledBorder("Сохраненные состояния из БД (states)")
+
+        panel.add(topRow, BorderLayout.NORTH)
+        panel.add(scroll, BorderLayout.CENTER)
         return panel
+    }
+
+    private fun refreshDatabasePreview() {
+        val n = boardPanel.currentBoardSize()
+        val sb = StringBuilder()
+        sb.append("board_size=").append(n).append('\n')
+        sb.append("col,row,cost,color").append('\n')
+        for (col in 0 until n) {
+            for (row in 0 until n) {
+                val st = knowledgeBase.getAgentState(n, row, col)
+                sb.append(col)
+                    .append(',')
+                    .append(row)
+                    .append(',')
+                    .append(st.cost)
+                    .append(',')
+                    .append(st.color.name)
+                    .append('\n')
+            }
+        }
+        dbPreviewArea.text = sb.toString()
+        dbPreviewArea.caretPosition = 0
     }
 
     private fun createControlsPanel(): JPanel {
@@ -164,11 +210,11 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
         panel.add(variantsComboBox, gbc)
 
         gbc.gridy = 11
-        panel.add(JLabel("Сортировка по сумме весов:"), gbc)
+        panel.add(JLabel("Сортировка по сумме стоимостей:"), gbc)
 
         val sortPanel = JPanel(FlowLayout(FlowLayout.CENTER, 6, 0))
         sortByWeightAscButton.toolTipText =
-            "Доступно при заданных весах клеток. Сортировка по сумме весов всех ферзей в каждом варианте."
+            "Сортировка по totalCost — сумме стоимостей состояний клеток с ферзями."
         sortByWeightDescButton.toolTipText = sortByWeightAscButton.toolTipText
         sortPanel.add(sortByWeightAscButton)
         sortPanel.add(sortByWeightDescButton)
@@ -195,18 +241,16 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
         return panel
     }
 
-    private fun queenPlacementColorFromCombo(): CellColor = when (chooseColorComboBox.selectedItem) {
-        "Синий" -> CellColor.BLUE
-        else -> CellColor.RED
+    private fun queenPlacementColorFromCombo(): StateColor = when (chooseColorComboBox.selectedItem) {
+        "Синий" -> StateColor.BLUE
+        "Зелёный" -> StateColor.GREEN
+        else -> StateColor.RED
     }
 
-    /** Допустимость клетки при проверке фиксаций (совпадает с режимом «Рассчитать» при заданных цветах). */
+    /** Допустимость клетки при фиксациях (цвет состояния из базы знаний совпадает с выбранным в комбобоксе). */
     private fun cellAllowedForFixedQueens(): (Int, Int) -> Boolean {
-        if (!boardPanel.areCellColorsInitialized()) {
-            return { _, _ -> true }
-        }
         val placementColor = queenPlacementColorFromCombo()
-        return { r, c -> boardPanel.isCellOfColor(r, c, placementColor) }
+        return { r, c -> boardPanel.isCellOfStateColor(r, c, placementColor) }
     }
 
     private fun recalculate() {
@@ -220,22 +264,12 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
 
         boardPanel.updateBoardSize(n)
 
-        if (!boardPanel.areCellColorsInitialized()) {
-            bottomMessageLabel.text = "Сначала нажмите \"Установить цвет\"."
-            currentSolutions = emptyList()
-            currentIndex = -1
-            boardPanel.showEmptyBoardMessage("Нет данных о цвете клеток")
-            variantsComboBox.removeAllItems()
-            updateControlsState()
-            return
-        }
-
         val placementColor = queenPlacementColorFromCombo()
         currentSolutions = solver.solveNQueensAsRows(
             n,
             boardPanel.fixedRowsSnapshot(),
         ) { row, col ->
-            boardPanel.isCellOfColor(row, col, placementColor)
+            boardPanel.isCellOfStateColor(row, col, placementColor)
         }
         variantsComboBox.removeAllItems()
 
@@ -313,9 +347,8 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
 
     private fun sortCurrentSolutions(ascending: Boolean) {
         if (currentSolutions.size <= 1) return
-        if (!boardPanel.hasWeights()) return
         stopAutoPlay()
-        val bySum = compareBy<IntArray> { boardPanel.sumWeightsForSolution(it) }
+        val bySum = compareBy<QueenSolution> { it.totalCost }
         currentSolutions =
             if (ascending) currentSolutions.sortedWith(bySum) else currentSolutions.sortedWith(bySum.reversed())
         variantsComboBox.removeAllItems()
@@ -330,7 +363,7 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
             return
         }
         currentIndex = index
-        boardPanel.showSolution(currentSolutions[index], index + 1)
+        boardPanel.showSolution(currentSolutions[index].rowsByColumn, index + 1)
         variantsComboBox.selectedIndex = index
         bottomMessageLabel.text = ""
         updateControlsState()
@@ -339,10 +372,7 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
     private fun updateControlsState() {
         val hasSolutions = currentSolutions.isNotEmpty()
         val isAutoPlaying = autoPlayTimer.isRunning
-        val canSortByWeight =
-            hasSolutions &&
-                currentSolutions.size > 1 &&
-                boardPanel.hasWeights()
+        val canSortByWeight = hasSolutions && currentSolutions.size > 1
         variantsComboBox.isEnabled = hasSolutions
         previousButton.isEnabled = hasSolutions && currentIndex > 0 && !isAutoPlaying
         nextButton.isEnabled = hasSolutions && currentIndex in 0 until currentSolutions.lastIndex && !isAutoPlaying
@@ -353,8 +383,10 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
 }
 
 private class ChessBoardPanel(
+    private val knowledgeBase: KnowledgeBase,
     private val solver: QueensPuzzleSolver,
     private val cellAllowedSupplier: () -> (Int, Int) -> Boolean,
+    private val onDatabaseChanged: () -> Unit,
 ) : JPanel() {
     private var n: Int = 8
     private var solutionRowsByColumn: IntArray? = null
@@ -362,8 +394,8 @@ private class ChessBoardPanel(
     private var overlayMessage: String? = null
     private var solutionsSummaryUnderBoard: String? = null
 
-    private var cellWeights: IntArray? = null
-    private var cellColors: Array<CellColor?>? = null
+    private var displayWeights = false
+    private var displayColors = false
 
     /** Строка ферзя в столбце или -1, если столбец не зафиксирован. */
     private var fixedRowsByColumn: IntArray = IntArray(n) { -1 }
@@ -387,7 +419,7 @@ private class ChessBoardPanel(
     /** Один размер для «Найдено решений…» и сообщений под доской (в т.ч. об отсутствии решений). */
     private val boardBottomStatusFontPt = 19f
 
-    private fun showEditHint(): Boolean = cellWeights != null || cellColors != null
+    private fun showEditHint(): Boolean = displayWeights || displayColors
 
     private fun boardTopY(): Int =
         if (!showEditHint()) boardOffsetY
@@ -431,6 +463,7 @@ private class ChessBoardPanel(
     }
 
     fun fixedRowsSnapshot(): IntArray = fixedRowsByColumn.copyOf()
+    fun currentBoardSize(): Int = n
 
     private fun resetFixedRows() {
         fixedRowsByColumn = IntArray(n) { -1 }
@@ -503,28 +536,33 @@ private class ChessBoardPanel(
         title = "Доска ${n}x$n"
         overlayMessage = null
 
+        knowledgeBase.ensureBoardSize(newSize)
+
         if (sizeChanged) {
-            cellWeights = null
-            cellColors = null
+            displayWeights = false
+            displayColors = false
             solutionsSummaryUnderBoard = null
             resetFixedRows()
         }
 
         revalidate()
         repaint()
+        onDatabaseChanged()
     }
 
     fun setSolutionsSummary(text: String?) {
         solutionsSummaryUnderBoard = text
         revalidate()
         repaint()
+        onDatabaseChanged()
     }
 
     /** Обычная шахматная доска N×N: без весов, цветов клеток и ферзей. */
     fun showPlainBoard(newN: Int) {
         n = newN
-        cellWeights = null
-        cellColors = null
+        knowledgeBase.ensureBoardSize(newN)
+        displayWeights = false
+        displayColors = false
         solutionRowsByColumn = null
         title = "Доска ${n}x$n"
         overlayMessage = null
@@ -532,6 +570,7 @@ private class ChessBoardPanel(
         resetFixedRows()
         revalidate()
         repaint()
+        onDatabaseChanged()
     }
 
     fun showSolution(rowsByColumn: IntArray, variantNumber: Int) {
@@ -549,84 +588,84 @@ private class ChessBoardPanel(
         repaint()
     }
 
-    fun areCellColorsInitialized(): Boolean = cellColors != null
-
-    fun hasWeights(): Boolean = cellWeights != null
-
-    /** Сумма весов клеток, на которых стоят ферзи в данном решении. */
+    /** Сумма стоимостей состояний клеток с ферзями (по базе знаний). */
     fun sumWeightsForSolution(rowsByColumn: IntArray): Int {
-        val w = cellWeights ?: return 0
         var sum = 0
         for (col in rowsByColumn.indices) {
             val row = rowsByColumn[col]
-            sum += w[row * n + col]
+            sum += knowledgeBase.getAgentState(n, row, col).cost
         }
         return sum
     }
 
-    fun isCellOfColor(row: Int, col: Int, desiredColor: CellColor): Boolean {
-        val colors = cellColors ?: return false
-        val idx = row * n + col
-        return colors[idx] == desiredColor
-    }
+    fun isCellOfStateColor(row: Int, col: Int, desired: StateColor): Boolean =
+        knowledgeBase.getAgentState(n, row, col).color == desired
 
     fun randomizeWeights() {
-        cellWeights = IntArray(n * n) { kotlin.random.Random.nextInt(1, 11) }
+        knowledgeBase.randomizeCostsForBoard(n)
+        displayWeights = true
         overlayMessage = null
         revalidate()
         repaint()
+        onDatabaseChanged()
     }
 
     fun randomizeColors() {
-        cellColors = Array<CellColor?>(n * n) {
-            if (kotlin.random.Random.nextBoolean()) CellColor.BLUE else CellColor.RED
-        }
+        knowledgeBase.randomizeColorsForBoard(n)
+        displayColors = true
         overlayMessage = null
         revalidate()
         repaint()
     }
 
     private fun editCellWeight(row: Int, col: Int) {
-        val weights = cellWeights ?: run {
+        if (!displayWeights) {
             JOptionPane.showMessageDialog(this, "Сначала нажмите \"Рассчитать вес\".")
             return
         }
-        val idx = row * n + col
-
-        val current = weights[idx]
+        val current = knowledgeBase.getAgentState(n, row, col).cost
         val input = JOptionPane.showInputDialog(this, "Введите вес (1..10):", current.toString()) ?: return
         val newVal = input.trim().toIntOrNull() ?: return
         if (newVal !in 1..10) return
 
-        weights[idx] = newVal
+        val st = knowledgeBase.getAgentState(n, row, col)
+        knowledgeBase.setAgentState(n, row, col, AgentState(newVal, st.color))
         repaint()
+        onDatabaseChanged()
     }
 
     private fun editCellColor(row: Int, col: Int) {
-        val colors = cellColors ?: run {
+        if (!displayColors) {
             JOptionPane.showMessageDialog(this, "Сначала нажмите \"Установить цвет\".")
             return
         }
-        val idx = row * n + col
-
-        val current = colors[idx]
+        val current = knowledgeBase.getAgentState(n, row, col).color
         val option = JOptionPane.showOptionDialog(
             this,
-            "Выберите цвет клетки:",
-            "Цвет клетки",
+            "Выберите цвет состояния клетки:",
+            "Цвет состояния",
             JOptionPane.DEFAULT_OPTION,
             JOptionPane.QUESTION_MESSAGE,
             null,
-            arrayOf("Синий", "Красный"),
+            arrayOf("Синий", "Красный", "Зелёный"),
             when (current) {
-                CellColor.BLUE -> 0
-                else -> 1
-            }
+                StateColor.BLUE -> 0
+                StateColor.RED -> 1
+                StateColor.GREEN -> 2
+            },
         )
-        if (option !in 0..1) return
+        if (option !in 0..2) return
 
-        colors[idx] = if (option == 0) CellColor.BLUE else CellColor.RED
+        val newColor =
+            when (option) {
+                0 -> StateColor.BLUE
+                1 -> StateColor.RED
+                else -> StateColor.GREEN
+            }
+        val st = knowledgeBase.getAgentState(n, row, col)
+        knowledgeBase.setAgentState(n, row, col, AgentState(st.cost, newColor))
         repaint()
+        onDatabaseChanged()
     }
 
     override fun getPreferredSize(): Dimension {
@@ -660,12 +699,12 @@ private class ChessBoardPanel(
         if (showEditHint()) {
             g2.font = g2.font.deriveFont(Font.PLAIN, 12f)
             g2.color = Color(0, 110, 40)
-            val w = cellWeights != null
-            val c = cellColors != null
+            val w = displayWeights
+            val c = displayColors
             val queens = solutionRowsByColumn
             val weightsSumSuffix =
-                if (cellWeights != null && queens != null) {
-                    " · Сумма весов всех ферзей: ${sumWeightsForSolution(queens)}"
+                if (displayWeights && queens != null) {
+                    " · Сумма стоимостей (totalCost): ${sumWeightsForSolution(queens)}"
                 } else {
                     ""
                 }
@@ -696,22 +735,23 @@ private class ChessBoardPanel(
             }
         }
 
-        // Накладываем цвета клеток (синий/красный)
-        val colors = cellColors
-        if (colors != null) {
+        // Накладываем цвета состояний из базы знаний (если включён показ)
+        if (displayColors) {
             for (row in 0 until n) {
                 for (col in 0 until n) {
-                    val idx = row * n + col
-                    when (colors[idx]) {
-                        CellColor.BLUE -> {
+                    when (knowledgeBase.getAgentState(n, row, col).color) {
+                        StateColor.BLUE -> {
                             g2.color = Color(0, 102, 204, 110)
                             g2.fillRect(offsetX + col * CELL_SIZE, gridTop + row * CELL_SIZE, CELL_SIZE, CELL_SIZE)
                         }
-                        CellColor.RED -> {
+                        StateColor.RED -> {
                             g2.color = Color(220, 50, 50, 110)
                             g2.fillRect(offsetX + col * CELL_SIZE, gridTop + row * CELL_SIZE, CELL_SIZE, CELL_SIZE)
                         }
-                        null -> Unit
+                        StateColor.GREEN -> {
+                            g2.color = Color(40, 160, 60, 110)
+                            g2.fillRect(offsetX + col * CELL_SIZE, gridTop + row * CELL_SIZE, CELL_SIZE, CELL_SIZE)
+                        }
                     }
                 }
             }
@@ -723,15 +763,13 @@ private class ChessBoardPanel(
 
         drawBoardCoordinates(g2, offsetX, gridTop)
 
-        // Отображаем веса клеток поверх фона
-        val weights = cellWeights
-        if (weights != null) {
+        // Стоимости состояний (если включён показ)
+        if (displayWeights) {
             g2.font = g2.font.deriveFont(Font.PLAIN, 12f)
             for (row in 0 until n) {
                 for (col in 0 until n) {
-                    val idx = row * n + col
-                    val w = weights[idx]
-                    val textColor = if (colors != null) Color.WHITE else Color(30, 30, 30)
+                    val w = knowledgeBase.getAgentState(n, row, col).cost
+                    val textColor = if (displayColors) Color.WHITE else Color(30, 30, 30)
                     g2.color = textColor
                     g2.drawString(w.toString(), offsetX + col * CELL_SIZE + 6, gridTop + row * CELL_SIZE + 16)
                 }
