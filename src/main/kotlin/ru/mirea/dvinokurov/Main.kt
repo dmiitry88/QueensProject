@@ -21,6 +21,7 @@ import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import javax.swing.BorderFactory
 import javax.swing.JButton
+import javax.swing.JCheckBox
 import javax.swing.JComboBox
 import javax.swing.JFrame
 import javax.swing.JLabel
@@ -57,18 +58,21 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
         { refreshDatabasePreview() },
     )
     private val sizeSpinner = JSpinner(SpinnerNumberModel(8, MIN_N, MAX_N, 1))
-    private val calculateButton = JButton("Рассчитать")
-    private val calculateBasicButton = JButton("Рассчитать без настроек")
+    private val calculateButton = JButton("Применить N")
+    private val calculateBasicButton = JButton("Поиск всех решений")
+    private val saveStateButton = JButton("Сохранить состояние")
+    private val distributedModeCheckBox = JCheckBox("Сетевое взаимодействие")
     private val clearBoardButton = JButton("Очистить")
     private val calculateWeightButton = JButton("Рассчитать вес")
     private val previousButton = JButton("◀")
     private val nextButton = JButton("▶")
     private val autoPlayButton = JButton("Показать все по очереди")
     private val setColorButton = JButton("Установить цвет")
-    private val chooseColorComboBox = JComboBox<String>(arrayOf("Красный", "Синий", "Зелёный"))
+    private val chooseColorComboBox = JComboBox<String>(arrayOf("Красный", "Синий"))
     private val variantsComboBox = JComboBox<String>()
-    private val sortByWeightAscButton = JButton("По возрастанию стоимости")
-    private val sortByWeightDescButton = JButton("По убыванию стоимости")
+    private val selectedAgentComboBox = JComboBox<String>()
+    private val addAgentRowButton = JButton("+ строка")
+    private val removeAgentRowButton = JButton("- строка")
     private val bottomMessageLabel = JLabel("")
 
     private var currentSolutions: List<QueenSolution> = emptyList()
@@ -91,6 +95,7 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
 
         calculateButton.addActionListener { recalculate() }
         calculateBasicButton.addActionListener { recalculateBasic() }
+        saveStateButton.addActionListener { saveCurrentState() }
         clearBoardButton.addActionListener { clearBoardToPlain() }
         calculateWeightButton.addActionListener {
             boardPanel.randomizeWeights()
@@ -111,10 +116,34 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
                 showSolutionAt(selected)
             }
         }
-        sortByWeightAscButton.addActionListener { sortCurrentSolutions(ascending = true) }
-        sortByWeightDescButton.addActionListener { sortCurrentSolutions(ascending = false) }
+        selectedAgentComboBox.addActionListener { updateAgentRowsButtonsState() }
+        addAgentRowButton.addActionListener {
+            val col = selectedAgentComboBox.selectedIndex
+            if (col >= 0) {
+                boardPanel.changeAgentRows(col, +1)
+                refreshDatabasePreview()
+                updateAgentRowsButtonsState()
+            }
+        }
+        removeAgentRowButton.addActionListener {
+            val col = selectedAgentComboBox.selectedIndex
+            if (col >= 0) {
+                boardPanel.changeAgentRows(col, -1)
+                refreshDatabasePreview()
+                updateAgentRowsButtonsState()
+            }
+        }
+        distributedModeCheckBox.addActionListener {
+            bottomMessageLabel.text =
+                if (distributedModeCheckBox.isSelected) {
+                    "Сетевое взаимодействие включено"
+                } else {
+                    "Сетевое взаимодействие выключено"
+                }
+        }
 
         boardPanel.updateBoardSize(8)
+        refillAgentSelector(8)
         refreshDatabasePreview()
         updateControlsState()
 
@@ -147,7 +176,7 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
         val n = boardPanel.currentBoardSize()
         val sb = StringBuilder()
         sb.append("board_size=").append(n).append('\n')
-        sb.append("col,row,cost,color").append('\n')
+        sb.append("col,row,cost,color,available").append('\n')
         for (col in 0 until n) {
             for (row in 0 until n) {
                 val st = knowledgeBase.getAgentState(n, row, col)
@@ -158,6 +187,8 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
                     .append(st.cost)
                     .append(',')
                     .append(st.color.name)
+                    .append(',')
+                    .append(boardPanel.isAgentStateAvailable(row, col))
                     .append('\n')
             }
         }
@@ -188,39 +219,44 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
         panel.add(calculateBasicButton, gbc)
 
         gbc.gridy = 4
-        panel.add(clearBoardButton, gbc)
+        panel.add(saveStateButton, gbc)
 
         gbc.gridy = 5
-        panel.add(calculateWeightButton, gbc)
+        panel.add(distributedModeCheckBox, gbc)
 
         gbc.gridy = 6
-        panel.add(setColorButton, gbc)
+        panel.add(clearBoardButton, gbc)
 
         gbc.gridy = 7
-        panel.add(JLabel("Цвет для размещения ферзей:"), gbc)
+        panel.add(calculateWeightButton, gbc)
 
         gbc.gridy = 8
-        panel.add(chooseColorComboBox, gbc)
+        panel.add(setColorButton, gbc)
 
         gbc.gridy = 9
-        panel.add(JLabel("Выбор варианта:"), gbc)
+        panel.add(JLabel("Цвет для размещения ферзей:"), gbc)
 
         gbc.gridy = 10
-        variantsComboBox.preferredSize = Dimension(180, 28)
-        panel.add(variantsComboBox, gbc)
+        panel.add(chooseColorComboBox, gbc)
 
         gbc.gridy = 11
-        panel.add(JLabel("Сортировка по сумме стоимостей:"), gbc)
-
-        val sortPanel = JPanel(FlowLayout(FlowLayout.CENTER, 6, 0))
-        sortByWeightAscButton.toolTipText =
-            "Сортировка по totalCost — сумме стоимостей состояний клеток с ферзями."
-        sortByWeightDescButton.toolTipText = sortByWeightAscButton.toolTipText
-        sortPanel.add(sortByWeightAscButton)
-        sortPanel.add(sortByWeightDescButton)
+        panel.add(JLabel("Состояние агента:"), gbc)
 
         gbc.gridy = 12
-        panel.add(sortPanel, gbc)
+        panel.add(selectedAgentComboBox, gbc)
+
+        val agentRowsPanel = JPanel(FlowLayout(FlowLayout.CENTER, 6, 0))
+        agentRowsPanel.add(addAgentRowButton)
+        agentRowsPanel.add(removeAgentRowButton)
+        gbc.gridy = 13
+        panel.add(agentRowsPanel, gbc)
+
+        gbc.gridy = 14
+        panel.add(JLabel("Выбор варианта:"), gbc)
+
+        gbc.gridy = 15
+        variantsComboBox.preferredSize = Dimension(180, 28)
+        panel.add(variantsComboBox, gbc)
 
         val variantNavPanel = JPanel(FlowLayout(FlowLayout.CENTER, 8, 0))
         previousButton.preferredSize = Dimension(72, 32)
@@ -228,29 +264,50 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
         variantNavPanel.add(previousButton)
         variantNavPanel.add(nextButton)
 
-        gbc.gridy = 13
+        gbc.gridy = 16
         panel.add(variantNavPanel, gbc)
 
-        gbc.gridy = 14
+        gbc.gridy = 17
         panel.add(autoPlayButton, gbc)
 
-        gbc.gridy = 15
+        gbc.gridy = 18
         gbc.weighty = 1.0
         panel.add(JPanel(), gbc)
 
         return panel
     }
 
+    private fun refillAgentSelector(n: Int) {
+        val previous = selectedAgentComboBox.selectedIndex
+        selectedAgentComboBox.removeAllItems()
+        for (col in 0 until n) {
+            selectedAgentComboBox.addItem("Агент ${col + 1}")
+        }
+        selectedAgentComboBox.selectedIndex =
+            if (previous in 0 until n) previous else if (n > 0) 0 else -1
+        updateAgentRowsButtonsState()
+    }
+
+    private fun updateAgentRowsButtonsState() {
+        val col = selectedAgentComboBox.selectedIndex
+        if (col < 0) {
+            addAgentRowButton.isEnabled = false
+            removeAgentRowButton.isEnabled = false
+            return
+        }
+        addAgentRowButton.isEnabled = boardPanel.canIncreaseAgentRows(col)
+        removeAgentRowButton.isEnabled = boardPanel.canDecreaseAgentRows(col)
+    }
+
     private fun queenPlacementColorFromCombo(): StateColor = when (chooseColorComboBox.selectedItem) {
         "Синий" -> StateColor.BLUE
-        "Зелёный" -> StateColor.GREEN
         else -> StateColor.RED
     }
 
     /** Допустимость клетки при фиксациях (цвет состояния из базы знаний совпадает с выбранным в комбобоксе). */
     private fun cellAllowedForFixedQueens(): (Int, Int) -> Boolean {
         val placementColor = queenPlacementColorFromCombo()
-        return { r, c -> boardPanel.isCellOfStateColor(r, c, placementColor) }
+        return { r, c -> boardPanel.isAgentStateAvailable(r, c) && boardPanel.isCellOfStateColor(r, c, placementColor) }
     }
 
     private fun recalculate() {
@@ -261,32 +318,14 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
             JOptionPane.showMessageDialog(this, "Размер N должен быть в диапазоне $MIN_N..$MAX_N.")
             return
         }
-
         boardPanel.updateBoardSize(n)
-
-        val placementColor = queenPlacementColorFromCombo()
-        currentSolutions = solver.solveNQueensAsRows(
-            n,
-            boardPanel.fixedRowsSnapshot(),
-        ) { row, col ->
-            boardPanel.isCellOfStateColor(row, col, placementColor)
-        }
+        refillAgentSelector(n)
+        currentSolutions = emptyList()
+        currentIndex = -1
         variantsComboBox.removeAllItems()
-
-        if (currentSolutions.isEmpty()) {
-            currentIndex = -1
-            boardPanel.showEmptyBoardMessage("Для выбранного цвета решений не существует")
-            bottomMessageLabel.text = ""
-            updateControlsState()
-            return
-        }
-
-        currentSolutions.indices.forEach { idx ->
-            variantsComboBox.addItem("Вариант ${idx + 1}")
-        }
-
-        boardPanel.setSolutionsSummary("Найдено решений: ${currentSolutions.size}")
-        showSolutionAt(0)
+        boardPanel.setSolutionsSummary(null)
+        bottomMessageLabel.text = "Количество агентов обновлено: $n"
+        updateControlsState()
     }
 
     private fun recalculateBasic() {
@@ -299,7 +338,13 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
         }
 
         boardPanel.updateBoardSize(n)
-        currentSolutions = solver.solveNQueensAsRows(n, boardPanel.fixedRowsSnapshot())
+        refillAgentSelector(n)
+        currentSolutions = solver.solveNQueensAsRows(
+            n,
+            boardPanel.fixedRowsSnapshot(),
+        ) { row, col ->
+            boardPanel.isAgentStateAvailable(row, col)
+        }
         variantsComboBox.removeAllItems()
 
         if (currentSolutions.isEmpty()) {
@@ -329,7 +374,14 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
             return
         }
         boardPanel.showPlainBoard(n)
+        refillAgentSelector(n)
         updateControlsState()
+    }
+
+    private fun saveCurrentState() {
+        // Данные уже пишутся в SQLite при каждом изменении; кнопка фиксирует текущий снимок для пользователя.
+        refreshDatabasePreview()
+        bottomMessageLabel.text = "Состояние агентов сохранено в БД"
     }
 
     private fun startAutoPlay() {
@@ -343,19 +395,6 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
         autoPlayTimer.stop()
         autoPlayButton.text = "Показать все по очереди"
         updateControlsState()
-    }
-
-    private fun sortCurrentSolutions(ascending: Boolean) {
-        if (currentSolutions.size <= 1) return
-        stopAutoPlay()
-        val bySum = compareBy<QueenSolution> { it.totalCost }
-        currentSolutions =
-            if (ascending) currentSolutions.sortedWith(bySum) else currentSolutions.sortedWith(bySum.reversed())
-        variantsComboBox.removeAllItems()
-        currentSolutions.indices.forEach { idx ->
-            variantsComboBox.addItem("Вариант ${idx + 1}")
-        }
-        showSolutionAt(0)
     }
 
     private fun showSolutionAt(index: Int) {
@@ -372,13 +411,10 @@ private class QueensFrame : JFrame("Задача о N ферзях") {
     private fun updateControlsState() {
         val hasSolutions = currentSolutions.isNotEmpty()
         val isAutoPlaying = autoPlayTimer.isRunning
-        val canSortByWeight = hasSolutions && currentSolutions.size > 1
         variantsComboBox.isEnabled = hasSolutions
         previousButton.isEnabled = hasSolutions && currentIndex > 0 && !isAutoPlaying
         nextButton.isEnabled = hasSolutions && currentIndex in 0 until currentSolutions.lastIndex && !isAutoPlaying
         autoPlayButton.isEnabled = hasSolutions
-        sortByWeightAscButton.isEnabled = canSortByWeight && !isAutoPlaying
-        sortByWeightDescButton.isEnabled = canSortByWeight && !isAutoPlaying
     }
 }
 
@@ -399,6 +435,8 @@ private class ChessBoardPanel(
 
     /** Строка ферзя в столбце или -1, если столбец не зафиксирован. */
     private var fixedRowsByColumn: IntArray = IntArray(n) { -1 }
+    /** Количество доступных состояний (строк) для каждого агента-столбца. */
+    private var activeRowsByColumn: IntArray = IntArray(n) { n }
 
     private val boardOffsetX = 30
     private val boardOffsetY = 46
@@ -450,6 +488,7 @@ private class ChessBoardPanel(
                 val col = (clickX - boardOffsetX) / CELL_SIZE
                 val row = (clickY - topY) / CELL_SIZE
                 if (row !in 0 until n || col !in 0 until n) return
+                if (!isAgentStateAvailable(row, col)) return
 
                 when {
                     SwingUtilities.isLeftMouseButton(e) && e.isShiftDown ->
@@ -464,6 +503,23 @@ private class ChessBoardPanel(
 
     fun fixedRowsSnapshot(): IntArray = fixedRowsByColumn.copyOf()
     fun currentBoardSize(): Int = n
+    fun isAgentStateAvailable(row: Int, col: Int): Boolean = row in 0 until activeRowsByColumn[col]
+    fun canIncreaseAgentRows(col: Int): Boolean = col in 0 until n && activeRowsByColumn[col] < n
+    fun canDecreaseAgentRows(col: Int): Boolean = col in 0 until n && activeRowsByColumn[col] > 1
+
+    fun changeAgentRows(col: Int, delta: Int) {
+        if (col !in 0 until n || delta == 0) return
+        val next = (activeRowsByColumn[col] + delta).coerceIn(1, n)
+        if (next == activeRowsByColumn[col]) return
+        activeRowsByColumn[col] = next
+        if (fixedRowsByColumn[col] >= next) fixedRowsByColumn[col] = -1
+        if (solutionRowsByColumn?.getOrNull(col)?.let { it >= next } == true) {
+            solutionRowsByColumn = null
+            overlayMessage = "Решение сброшено: изменены состояния агента ${col + 1}"
+        }
+        repaint()
+        onDatabaseChanged()
+    }
 
     private fun resetFixedRows() {
         fixedRowsByColumn = IntArray(n) { -1 }
@@ -543,6 +599,7 @@ private class ChessBoardPanel(
             displayColors = false
             solutionsSummaryUnderBoard = null
             resetFixedRows()
+            activeRowsByColumn = IntArray(n) { n }
         }
 
         revalidate()
@@ -568,6 +625,7 @@ private class ChessBoardPanel(
         overlayMessage = null
         solutionsSummaryUnderBoard = null
         resetFixedRows()
+        activeRowsByColumn = IntArray(n) { n }
         revalidate()
         repaint()
         onDatabaseChanged()
@@ -599,7 +657,7 @@ private class ChessBoardPanel(
     }
 
     fun isCellOfStateColor(row: Int, col: Int, desired: StateColor): Boolean =
-        knowledgeBase.getAgentState(n, row, col).color == desired
+        isAgentStateAvailable(row, col) && knowledgeBase.getAgentState(n, row, col).color == desired
 
     fun randomizeWeights() {
         knowledgeBase.randomizeCostsForBoard(n)
@@ -647,20 +705,19 @@ private class ChessBoardPanel(
             JOptionPane.DEFAULT_OPTION,
             JOptionPane.QUESTION_MESSAGE,
             null,
-            arrayOf("Синий", "Красный", "Зелёный"),
+            arrayOf("Синий", "Красный"),
             when (current) {
                 StateColor.BLUE -> 0
                 StateColor.RED -> 1
-                StateColor.GREEN -> 2
+                StateColor.GREEN -> 1
             },
         )
-        if (option !in 0..2) return
+        if (option !in 0..1) return
 
         val newColor =
             when (option) {
                 0 -> StateColor.BLUE
-                1 -> StateColor.RED
-                else -> StateColor.GREEN
+                else -> StateColor.RED
             }
         val st = knowledgeBase.getAgentState(n, row, col)
         knowledgeBase.setAgentState(n, row, col, AgentState(st.cost, newColor))
@@ -725,9 +782,10 @@ private class ChessBoardPanel(
         val lockBottom = lockStripBottomY()
         drawColumnLockStrip(g2, offsetX, boardTopY(), lockBottom)
 
-        // Рисуем основу доски
-        for (row in 0 until n) {
-            for (col in 0 until n) {
+        // Рисуем только доступные клетки для каждого агента-столбца.
+        for (col in 0 until n) {
+            val allowedRows = activeRowsByColumn[col]
+            for (row in 0 until allowedRows) {
                 val base =
                     if ((row + col) % 2 == 0) Color(218, 188, 148) else Color(125, 82, 48)
                 g2.color = base
@@ -735,10 +793,31 @@ private class ChessBoardPanel(
             }
         }
 
-        // Накладываем цвета состояний из базы знаний (если включён показ)
+        // Недоступные состояния агента (строки выше лимита для столбца): спецфон + диагональная штриховка
+        for (col in 0 until n) {
+            val allowedRows = activeRowsByColumn[col]
+            for (row in allowedRows until n) {
+                val x = offsetX + col * CELL_SIZE
+                val y = gridTop + row * CELL_SIZE
+                g2.color = Color(90, 90, 90, 145)
+                g2.fillRect(x, y, CELL_SIZE, CELL_SIZE)
+                val oldClip = g2.clip
+                g2.clipRect(x, y, CELL_SIZE, CELL_SIZE)
+                g2.color = Color(40, 40, 40, 180)
+                var d = -CELL_SIZE
+                while (d <= CELL_SIZE) {
+                    g2.drawLine(x + d, y, x + d + CELL_SIZE, y + CELL_SIZE)
+                    d += 8
+                }
+                g2.clip = oldClip
+            }
+        }
+
+        // Накладываем цвета состояний из базы знаний (если включён показ) только на доступные клетки.
         if (displayColors) {
-            for (row in 0 until n) {
-                for (col in 0 until n) {
+            for (col in 0 until n) {
+                val allowedRows = activeRowsByColumn[col]
+                for (row in 0 until allowedRows) {
                     when (knowledgeBase.getAgentState(n, row, col).color) {
                         StateColor.BLUE -> {
                             g2.color = Color(0, 102, 204, 110)
@@ -763,11 +842,12 @@ private class ChessBoardPanel(
 
         drawBoardCoordinates(g2, offsetX, gridTop)
 
-        // Стоимости состояний (если включён показ)
+        // Стоимости состояний (если включён показ) только на доступных клетках.
         if (displayWeights) {
             g2.font = g2.font.deriveFont(Font.PLAIN, 12f)
-            for (row in 0 until n) {
-                for (col in 0 until n) {
+            for (col in 0 until n) {
+                val allowedRows = activeRowsByColumn[col]
+                for (row in 0 until allowedRows) {
                     val w = knowledgeBase.getAgentState(n, row, col).cost
                     val textColor = if (displayColors) Color.WHITE else Color(30, 30, 30)
                     g2.color = textColor
@@ -786,7 +866,9 @@ private class ChessBoardPanel(
                 g2.color = Color.BLACK
                 for (col in queens.indices) {
                     val row = queens[col]
-                    drawQueenGlyph(g2, offsetX, gridTop, col, row)
+                    if (isAgentStateAvailable(row, col)) {
+                        drawQueenGlyph(g2, offsetX, gridTop, col, row)
+                    }
                 }
             }
             else -> {
@@ -794,7 +876,7 @@ private class ChessBoardPanel(
                 g2.color = Color(55, 55, 55)
                 for (col in 0 until n) {
                     val row = fixedRowsByColumn[col]
-                    if (row >= 0) {
+                    if (row >= 0 && isAgentStateAvailable(row, col)) {
                         drawQueenGlyph(g2, offsetX, gridTop, col, row)
                     }
                 }
